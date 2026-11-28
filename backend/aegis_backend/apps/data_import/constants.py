@@ -313,9 +313,10 @@ class ExportFormat:
 
     CSV = "csv"
     XLSX = "xlsx"
+    PDF = "pdf"
 
-    CHOICES = ((CSV, "CSV"), (XLSX, "XLSX"))
-    ALL = frozenset((CSV, XLSX))
+    CHOICES = ((CSV, "CSV"), (XLSX, "XLSX"), (PDF, "PDF"))
+    ALL = frozenset((CSV, XLSX, PDF))
 
 
 #: Maximum rows returned in a single controlled export (defense-in-depth).

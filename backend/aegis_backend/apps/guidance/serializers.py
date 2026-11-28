@@ -120,6 +120,9 @@ class RiskAlertSerializer(serializers.ModelSerializer):
         read_only=True,
         allow_null=True,
     )
+    section_name = serializers.CharField(
+        source="student.section.name", read_only=True, default=None
+    )
 
     class Meta:
         model = RiskAlert
@@ -127,6 +130,7 @@ class RiskAlertSerializer(serializers.ModelSerializer):
             "id",
             "student",
             "student_name",
+            "section_name",
             "risk_level",
             "risk_factors",
             "source",
@@ -273,3 +277,4 @@ class GuidanceReportSerializer(serializers.Serializer):
     consultation_summary = serializers.DictField()
     intervention_summary = serializers.DictField()
     risk_alert_history = serializers.ListField()
+    assessment_results = serializers.ListField()

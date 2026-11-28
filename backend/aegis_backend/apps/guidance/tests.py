@@ -854,13 +854,14 @@ class RiskAlertCreateTest(GuidanceTestBase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         recipients = self._alert_recipients()
         # Guidance staff always; the section adviser and the linked parents
-        # are added on HIGH.
-        self.assertIn(self.guidance_user.email, recipients)
+        # are added on HIGH. The counselor who raised the alert is the sender,
+        # so they are never told about their own action.
+        self.assertNotIn(self.guidance_user.email, recipients)
         self.assertIn(self.guidance2_user.email, recipients)
         self.assertIn(self.faculty_user.email, recipients)
         self.assertIn(self.parent_user.email, recipients)
 
-    def test_manual_low_alert_notifies_guidance_only(self):
+    def test_manual_low_alert_notifies_guidance_and_adviser_not_parents(self):
         response = self.client.post(
             "/api/v1/guidance/risk-alerts/",
             {
@@ -872,8 +873,11 @@ class RiskAlertCreateTest(GuidanceTestBase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         recipients = self._alert_recipients()
-        self.assertIn(self.guidance_user.email, recipients)
-        self.assertNotIn(self.faculty_user.email, recipients)
+        # Everyone but the sender, and the section adviser regardless of level;
+        # parents only hear about HIGH.
+        self.assertNotIn(self.guidance_user.email, recipients)
+        self.assertIn(self.guidance2_user.email, recipients)
+        self.assertIn(self.faculty_user.email, recipients)
         self.assertNotIn(self.parent_user.email, recipients)
 
 
@@ -1799,6 +1803,15 @@ class GuidanceReportExportTest(GuidanceTestBase):
         # The XLSX signature: a ZIP container.
         self.assertEqual(response.content[:2], b"PK")
 
+    def test_pdf_export_downloads(self):
+        self._as_guidance()
+
+        response = self.client.get(self.url, {"file_format": "pdf"})
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertEqual(response.content[:5], b"%PDF-")
+
     def test_the_file_carries_the_same_student_as_the_json(self):
         """
         The whole reason the rows are derived from `report_data` rather than
@@ -1826,6 +1839,63 @@ class GuidanceReportExportTest(GuidanceTestBase):
         self.assertIn("Total consultations", csv_body)
         self.assertIn("1 positive, 1 warning, 0 incident", csv_body)
 
+    def test_the_report_carries_both_wellness_and_behavioral_results(self):
+        """
+        TC-GUI-09: an assessment result the counselor can read must also be in
+        the downloadable report. Guidance owns both types, so one file carries
+        both rather than a per-type export existing for only one of them.
+        """
+        from apps.assessments.models import Assessment, AssessmentResult
+
+        wellness = Assessment.objects.create(
+            title="Wellness check",
+            assessment_type="wellness",
+            creator_role="guidance",
+            created_by=self.guidance_user,
+        )
+        behavioral = Assessment.objects.create(
+            title="Conduct check",
+            assessment_type="behavioral",
+            creator_role="guidance",
+            created_by=self.guidance_user,
+        )
+        academic = Assessment.objects.create(
+            title="Academic check",
+            assessment_type="academic",
+            creator_role="faculty",
+            created_by=self.faculty_user,
+        )
+        for assessment, percentage in (
+            (wellness, 80),
+            (behavioral, 60),
+            (academic, 90),
+        ):
+            AssessmentResult.objects.create(
+                assessment=assessment,
+                student=self.student_profile,
+                status="completed",
+                score=percentage // 10,
+                total_possible=10,
+                percentage=percentage,
+                completed_at=timezone.now(),
+            )
+
+        self._as_guidance()
+        report = self.client.get(self.url).data
+
+        types = {row["assessment_type"] for row in report["assessment_results"]}
+        self.assertEqual(types, {"wellness", "behavioral"})
+
+        csv_body = self.client.get(
+            self.url, {"file_format": "csv"}
+        ).content.decode("utf-8-sig")
+
+        self.assertIn("Assessments", csv_body)
+        self.assertIn("Wellness check", csv_body)
+        self.assertIn("Conduct check", csv_body)
+        # Academic results are faculty's, not this report's.
+        self.assertNotIn("Academic check", csv_body)
+
     def test_an_absent_risk_history_says_so_instead_of_vanishing(self):
         """
         A report with no risk-alerts section looks identical to one from a
@@ -1846,7 +1916,7 @@ class GuidanceReportExportTest(GuidanceTestBase):
     def test_an_unsupported_format_is_refused(self):
         self._as_guidance()
 
-        response = self.client.get(self.url, {"file_format": "pdf"})
+        response = self.client.get(self.url, {"file_format": "docx"})
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(

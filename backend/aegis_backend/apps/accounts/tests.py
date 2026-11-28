@@ -2106,7 +2106,7 @@ class AdminAccountUpdateTest(TestCase):
         self.target.refresh_from_db()
         self.assertEqual(self.target.first_name, "Tar")
 
-    def test_put_and_delete_are_not_offered(self):
+    def test_put_is_not_offered(self):
         self._as(self.admin)
         self.assertEqual(
             self.client.put(
@@ -2114,10 +2114,24 @@ class AdminAccountUpdateTest(TestCase):
             ).status_code,
             status.HTTP_405_METHOD_NOT_ALLOWED,
         )
-        self.assertEqual(
-            self.client.delete(self._url()).status_code,
-            status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
+
+    def test_admin_can_delete_an_account(self):
+        from apps.accounts.models import User
+
+        self._as(self.admin)
+        response = self.client.delete(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_204_NO_CONTENT)
+        self.assertFalse(User.objects.filter(pk=self.target.pk).exists())
+
+    def test_admin_cannot_delete_their_own_account(self):
+        from apps.accounts.models import User
+
+        self._as(self.admin)
+        response = self.client.delete(self._url(self.admin))
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(User.objects.filter(pk=self.admin.pk).exists())
 
     def test_unauthenticated_request_is_rejected(self):
         response = self.client.patch(self._url(), {"role": "faculty"}, format="json")
@@ -2829,8 +2843,13 @@ class ParentInvitationTest(TestCase):
         self.assertEqual(
             invitation.status, ParentInvitation.Status.APPROVED
         )
-        self.assertEqual(len(mail.outbox), 1)
-        self.assertIn("/accept-invitation?token=", mail.outbox[0].body)
+        invitation_mails = [
+            message
+            for message in mail.outbox
+            if "/accept-invitation?token=" in message.body
+        ]
+        self.assertEqual(len(invitation_mails), 1)
+        self.assertIn("/accept-invitation?token=", invitation_mails[0].body)
 
     def test_accepting_creates_the_account_and_the_child_link(self):
         from django.core import mail
@@ -2859,7 +2878,14 @@ class ParentInvitationTest(TestCase):
             format="json",
             HTTP_AUTHORIZATION=f"Bearer {self._admin_token()}",
         )
-        raw_token = mail.outbox[0].body.split("/accept-invitation?token=")[1].split()[0]
+        invitation_mail = next(
+            message
+            for message in mail.outbox
+            if "/accept-invitation?token=" in message.body
+        )
+        raw_token = (
+            invitation_mail.body.split("/accept-invitation?token=")[1].split()[0]
+        )
 
         response = self.client.post(
             self.accept_url,
@@ -2904,7 +2930,14 @@ class ParentInvitationTest(TestCase):
             format="json",
             HTTP_AUTHORIZATION=f"Bearer {self._admin_token()}",
         )
-        raw_token = mail.outbox[0].body.split("/accept-invitation?token=")[1].split()[0]
+        invitation_mail = next(
+            message
+            for message in mail.outbox
+            if "/accept-invitation?token=" in message.body
+        )
+        raw_token = (
+            invitation_mail.body.split("/accept-invitation?token=")[1].split()[0]
+        )
         payload = {
             "token": raw_token,
             "password": "brandnewpass1",

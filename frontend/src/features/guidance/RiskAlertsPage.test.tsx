@@ -41,6 +41,7 @@ function makeAlert(overrides: Partial<RiskAlert> = {}): RiskAlert {
     id: "ra-1",
     student: "sp-1",
     student_name: "Ana Reyes",
+    section_name: null,
     risk_level: "high",
     risk_factors: ["Chronic absenteeism"],
     source: "manual",
@@ -387,7 +388,9 @@ describe("RiskAlertsPage", () => {
     fireEvent.click(screen.getByRole("button", { name: /new risk alert/i }))
     const dialog = await screen.findByRole("dialog")
 
-    await openSelect(within(dialog).getByRole("combobox", { name: /student/i }))
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^student$/i })
+    )
     fireEvent.click(await screen.findByRole("option", { name: /Ana Reyes/ }))
     fireEvent.click(
       within(dialog).getByRole("button", { name: /create alert/i })
@@ -421,7 +424,9 @@ describe("RiskAlertsPage", () => {
       target: { value: "Chronic absenteeism\nFamily conflict\n\n" },
     })
 
-    await openSelect(within(dialog).getByRole("combobox", { name: /student/i }))
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: /^student$/i })
+    )
     fireEvent.click(await screen.findByRole("option", { name: /Ana Reyes/ }))
     fireEvent.click(
       within(dialog).getByRole("button", { name: /create alert/i })

@@ -497,12 +497,9 @@ function FacultyAttendance() {
   const sectionsQuery = useSections()
   const create = useCreateAttendance()
   const records = useMemo(() => recordsQuery.data ?? [], [recordsQuery.data])
-  const { pagination, pageRows, totalPages } = useDataTablePagination(
-    records,
-    15
-  )
 
   const [sectionId, setSectionId] = useState("")
+  const [recordSectionId, setRecordSectionId] = useState("")
   const [studentId, setStudentId] = useState("")
   const [date, setDate] = useState("")
   const [status, setStatus] = useState<AttendanceStatus>("present")
@@ -512,6 +509,22 @@ function FacultyAttendance() {
   const enrollments = useMemo(
     () => enrollmentsQuery.data ?? [],
     [enrollmentsQuery.data]
+  )
+
+  // The records table already arrives scoped to the faculty member's own
+  // sections; this narrows it to one of them. The reset key drops the page
+  // back to 1 whenever the filter changes.
+  const filteredRecords = useMemo(
+    () =>
+      recordSectionId
+        ? records.filter((record) => record.section === recordSectionId)
+        : records,
+    [records, recordSectionId]
+  )
+  const { pagination, pageRows, totalPages } = useDataTablePagination(
+    filteredRecords,
+    15,
+    recordSectionId
   )
 
   // Evaluated once per mount, not per render, so a re-render mid-form cannot
@@ -731,14 +744,44 @@ function FacultyAttendance() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          <div className="mb-4 max-w-xs space-y-1.5">
+            <Label htmlFor="attendance-record-section">
+              Filter by section
+            </Label>
+            <Select
+              value={recordSectionId || "all"}
+              onValueChange={(value) =>
+                setRecordSectionId(value === "all" ? "" : value)
+              }
+            >
+              <SelectTrigger id="attendance-record-section">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All sections</SelectItem>
+                {sections.map((s) => (
+                  <SelectItem key={s.id} value={s.id}>
+                    {s.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
           {recordsQuery.isLoading ? (
             <Skeleton className="h-10 w-full" />
           ) : recordsQuery.isError ? (
             <ErrorNote
               message={normalizeApiError(recordsQuery.error).message}
             />
-          ) : records.length === 0 ? (
-            <EmptyState message="No attendance records in your sections yet." />
+          ) : filteredRecords.length === 0 ? (
+            <EmptyState
+              message={
+                recordSectionId
+                  ? "No attendance records for this section yet."
+                  : "No attendance records in your sections yet."
+              }
+            />
           ) : (
             <Table scrollLabel="Attendance records">
               {/*
@@ -772,7 +815,7 @@ function FacultyAttendance() {
 
           {!recordsQuery.isLoading &&
           !recordsQuery.isError &&
-          records.length > 0 ? (
+          filteredRecords.length > 0 ? (
             <AttendancePagination
               pagination={pagination}
               totalPages={totalPages}

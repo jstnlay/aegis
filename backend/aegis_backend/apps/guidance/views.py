@@ -558,17 +558,20 @@ class RiskAlertViewSet(viewsets.ModelViewSet):
 
         # A manual alert is a counselor's decision about a real student, so
         # the same people must be told as for an automatic one: guidance
-        # always, plus the section adviser and the linked parents on HIGH.
+        # always, plus the section adviser, and the linked parents on HIGH.
+        # The counselor who raised it already knows; a self-notification is
+        # noise, so the sender is removed from every recipient set.
         from apps.notifications.events import dispatch_event
 
         recipients = set(_get_all_guidance_users())
+        adviser = (
+            alert.student.section.adviser if alert.student.section_id else None
+        )
+        if adviser is not None:
+            recipients.add(adviser.user)
         if alert.risk_level == "high":
-            adviser = (
-                alert.student.section.adviser if alert.student.section_id else None
-            )
-            if adviser is not None:
-                recipients.add(adviser.user)
             recipients.update(_get_linked_parent_users(alert.student))
+        recipients.discard(self.request.user)
 
         if recipients:
             dispatch_event(
@@ -913,6 +916,35 @@ def guidance_report_rows(report_data: dict) -> list[dict]:
             }
         )
 
+    assessment_results = report_data.get("assessment_results", [])
+    if assessment_results:
+        for result in assessment_results:
+            score = (
+                f"{result['percentage']:.2f}%"
+                if result["percentage"] is not None
+                else "No score"
+            )
+            rows.append(
+                {
+                    "section": "Assessments",
+                    "item": result["assessment_title"],
+                    "detail": (
+                        f"{result['assessment_type']} · "
+                        f"{result['status']} · {score}"
+                    ),
+                    "date": result["completed_at"] or result["started_at"],
+                }
+            )
+    else:
+        rows.append(
+            {
+                "section": "Assessments",
+                "item": "Results",
+                "detail": "No assessment results recorded",
+                "date": "",
+            }
+        )
+
     return rows
 
 
@@ -988,6 +1020,49 @@ class GuidanceReportView(APIView):
             for a in alerts
         ]
 
+        # Assessment results. Guidance owns both the wellness and behavioral
+        # types, and one report carries both, so a counselor downloads a single
+        # document instead of a per-type export that would exist for only one.
+        # Academic results belong to faculty and are not part of this report,
+        # matching the Assessments block, which shows only guidance-authored
+        # assessments.
+        from apps.assessments.models import AssessmentResult
+
+        assessment_results = [
+            {
+                "id": str(result.id),
+                "assessment": str(result.assessment_id),
+                "assessment_title": result.assessment.title,
+                "assessment_type": result.assessment.assessment_type,
+                "status": result.status,
+                "score": (
+                    float(result.score) if result.score is not None else None
+                ),
+                "total_possible": (
+                    float(result.total_possible)
+                    if result.total_possible is not None
+                    else None
+                ),
+                "percentage": (
+                    float(result.percentage)
+                    if result.percentage is not None
+                    else None
+                ),
+                "started_at": result.started_at.isoformat(),
+                "completed_at": (
+                    result.completed_at.isoformat()
+                    if result.completed_at is not None
+                    else None
+                ),
+            }
+            for result in AssessmentResult.objects.filter(
+                student=student,
+                assessment__assessment_type__in=["wellness", "behavioral"],
+            )
+            .select_related("assessment")
+            .order_by("-started_at")
+        ]
+
         report_data = {
             "student": student.id,
             "student_name": student.user.get_full_name(),
@@ -1005,6 +1080,7 @@ class GuidanceReportView(APIView):
                 "cancelled": intervention_by_status.get("cancelled", 0),
             },
             "risk_alert_history": risk_alert_history,
+            "assessment_results": assessment_results,
         }
 
         # FR-032 / TC-GUI-09: the same report, as a file. No `file_format`
@@ -1049,7 +1125,7 @@ class GuidanceReportView(APIView):
                     "success": False,
                     "error": {
                         "code": ExportErrorCode.UNSUPPORTED_FORMAT,
-                        "message": "Unsupported file format. Use 'csv' or 'xlsx'.",
+                        "message": "Unsupported file format. Use 'csv', 'xlsx' or 'pdf'.",
                     },
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -1095,6 +1171,8 @@ class GuidanceReportView(APIView):
         content_type = (
             "text/csv; charset=utf-8"
             if file_format == ExportFormat.CSV
+            else "application/pdf"
+            if file_format == ExportFormat.PDF
             else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
         response = HttpResponse(payload, content_type=content_type)

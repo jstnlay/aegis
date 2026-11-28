@@ -428,13 +428,12 @@ class AssessmentQuestionViewSet(viewsets.ModelViewSet):
             })
         serializer.save()
 
-    def perform_update(self, serializer):
-        """Prevent updating questions in published assessments."""
-        if serializer.instance.assessment.is_published:
-            raise serializers.ValidationError({
-                "detail": "Cannot modify questions in published assessments."
-            })
-        serializer.save()
+    # There is deliberately no ``perform_update`` guard: an assessment's
+    # creator may correct a question after deployment, so a typo found once
+    # students can see the assessment is still fixable. Ownership is enforced
+    # by ``get_queryset``, which only returns the caller's own questions.
+    # Adding and deleting questions stay blocked on a published assessment,
+    # because either would change what an already-started attempt contains.
 
     def perform_destroy(self, instance):
         """Prevent deleting questions from published assessments."""

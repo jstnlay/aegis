@@ -210,6 +210,10 @@ class NotificationTypeChoicesTest(NotificationsTestBase):
                 "CONSULTATION_SCHEDULED",
                 # NFR-012 / TC-SYS-08
                 "MAINTENANCE_NOTICE",
+                # Adviser assignment (SectionViewSet) and parent linking
+                # (parent invitation flow).
+                "ADVISER_ASSIGNED",
+                "PARENT_LINKED",
             },
         )
 

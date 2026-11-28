@@ -103,6 +103,7 @@ function makeAlert(
 ): RiskAlert {
   return {
     student_name: `Student ${overrides.student}`,
+    section_name: null,
     risk_factors: [],
     source: "manual",
     assigned_counselor: null,

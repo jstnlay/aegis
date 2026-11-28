@@ -803,6 +803,30 @@ class AssessmentQuestionAPITests(AssessmentsTestBase):
         response = self.client.post("/api/v1/assessments/assessment-questions/", data, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
+    def test_creator_can_edit_question_after_deployment(self):
+        """A question can still be corrected once the assessment is published."""
+        self.assessment.is_published = True
+        self.assessment.save()
+        question = AssessmentQuestion.objects.create(
+            assessment=self.assessment,
+            question_text="What is 2+2?",
+            question_type="multiple_choice",
+            order=1,
+            options=["3", "4", "5"],
+            correct_answer="4",
+        )
+
+        self.client.force_authenticate(user=self.faculty_user)
+        response = self.client.patch(
+            f"/api/v1/assessments/assessment-questions/{question.id}/",
+            {"question_text": "What is 2 plus 2?"},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        question.refresh_from_db()
+        self.assertEqual(question.question_text, "What is 2 plus 2?")
+
     def test_student_cannot_see_correct_answer_in_published_assessment(self):
         """Students don't receive correct_answer for published assessments."""
         self.assessment.is_published = True

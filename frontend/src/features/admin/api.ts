@@ -261,6 +261,26 @@ export function useUpdateUser() {
   })
 }
 
+/**
+ * Remove an account: `DELETE /accounts/users/{id}/`.
+ *
+ * The server refuses the acting administrator's own row, and refuses any
+ * account still referenced by academic history (409, answered with a message
+ * pointing at deactivation). Those come back as normalized errors for the
+ * caller to show; a 204 resolves without a body.
+ */
+export function useDeleteUser() {
+  const queryClient = useQueryClient()
+  return useMutation<void, Error, string>({
+    mutationFn: async (userId) => {
+      await apiClient.delete(`/accounts/users/${userId}/`)
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "users"] })
+    },
+  })
+}
+
 /* ========================================================================== */
 /* Academic structure — IsAdminOrReadOnly, admin has full CRUD                 */
 /* ========================================================================== */
@@ -1103,12 +1123,12 @@ export function useCreateImportJob() {
   return useMutation<
     ImportJobDetail,
     Error,
-    { file: File; importType: ImportType; sheet?: string }
+    { file: File; importType?: ImportType; sheet?: string }
   >({
     mutationFn: async ({ file, importType, sheet }) => {
       const body = new FormData()
       body.append("file", file)
-      body.append("import_type", importType)
+      if (importType) body.append("import_type", importType)
       if (sheet?.trim()) body.append("sheet", sheet.trim())
       const { data } = await apiClient.post<ImportJobDetail>(
         "/data-import/jobs/",

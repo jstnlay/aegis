@@ -629,9 +629,17 @@ describe("two accounts in one browser", () => {
     })}.signature`
   }
 
-  /** What the *other* tab just did: overwrite the shared pair. */
-  function replaceSessionInAnotherTab(accountId: string) {
-    act(() => {
+  /**
+   * What the *other* tab just did: overwrite the shared pair.
+   *
+   * Awaited on purpose. The provider records the signed-in account in an
+   * effect, so a synchronous dispatch can arrive before that effect has run
+   * and the listener then has no identity to compare against — the takeover
+   * is ignored and the assertion fails intermittently under load. `await
+   * act(...)` flushes the queued effects before the event is delivered.
+   */
+  async function replaceSessionInAnotherTab(accountId: string) {
+    await act(async () => {
       window.dispatchEvent(
         new StorageEvent("storage", {
           key: "aegis.access_token",
@@ -655,7 +663,7 @@ describe("two accounts in one browser", () => {
     expect(screen.getByTestId("user-email")).toHaveTextContent(counselor.email)
 
     // A student signs in on another tab of the same browser.
-    replaceSessionInAnotherTab("u-student")
+    await replaceSessionInAnotherTab("u-student")
 
     // The tab stops being the counselor rather than continuing to act as the
     // student, which is the state that produced the 403.
@@ -679,7 +687,7 @@ describe("two accounts in one browser", () => {
       expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
     })
 
-    replaceSessionInAnotherTab("u-student")
+    await replaceSessionInAnotherTab("u-student")
 
     // "other-account", not "expiry": the credentials did not age out, somebody
     // else used the slot, and the affected user must be able to tell.
@@ -704,7 +712,7 @@ describe("two accounts in one browser", () => {
       expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
     })
 
-    replaceSessionInAnotherTab(user.id)
+    await replaceSessionInAnotherTab(user.id)
 
     expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
     expect(screen.getByTestId("session-expired")).toHaveTextContent("false")
@@ -720,7 +728,7 @@ describe("two accounts in one browser", () => {
       expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
     })
 
-    act(() => {
+    await act(async () => {
       window.dispatchEvent(
         new StorageEvent("storage", {
           key: "aegis.access_token",
@@ -743,7 +751,7 @@ describe("two accounts in one browser", () => {
       expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
     })
 
-    act(() => {
+    await act(async () => {
       window.dispatchEvent(
         new StorageEvent("storage", {
           key: "aegis.show_archived",
@@ -767,7 +775,7 @@ describe("two accounts in one browser", () => {
 
     // An unreadable subject is "unknown", and acting on a guess would sign a
     // user out of a session that is still theirs.
-    replaceSessionInAnotherTab("")
+    await replaceSessionInAnotherTab("")
 
     expect(screen.getByTestId("status")).toHaveTextContent("authenticated")
   })
@@ -780,7 +788,7 @@ describe("two accounts in one browser", () => {
       expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
     })
 
-    replaceSessionInAnotherTab("u-somebody-else")
+    await replaceSessionInAnotherTab("u-somebody-else")
 
     expect(screen.getByTestId("status")).toHaveTextContent("unauthenticated")
     expect(screen.getByTestId("session-expired")).toHaveTextContent("false")

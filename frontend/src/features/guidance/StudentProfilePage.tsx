@@ -696,7 +696,8 @@ export function StudentProfilePage() {
 
         <Section
           title="Assessments"
-          description="Results on assessments you created."
+          description="Results on assessments you created. Wellness and behavioral results are both included in the report download."
+          actions={<GuidanceReportDownload studentId={studentId ?? null} />}
         >
           {resultsQuery.isLoading ? (
             <Skeleton className="h-20 w-full" />
@@ -752,13 +753,14 @@ export function StudentProfilePage() {
  * view scopes them by student only), so they are labelled as such rather
  * than presented next to "yours" and read as one counselor's caseload.
  */
-function GuidanceReportSection({
-  report,
-  studentId,
-}: {
-  report: GuidanceReport | undefined
-  studentId: string | null
-}) {
+/**
+ * The two formats the server renders for the guidance report.
+ *
+ * Shared by the report section and the Assessments section: the report now
+ * carries wellness and behavioral results, so a result a counselor can read in
+ * the Assessments block can be downloaded from the same block (TC-GUI-09).
+ */
+function GuidanceReportDownload({ studentId }: { studentId: string | null }) {
   const [error, setError] = useState<string | null>(null)
   const [downloading, setDownloading] = useState<ExportFormat | null>(null)
 
@@ -780,33 +782,45 @@ function GuidanceReportSection({
   }
 
   return (
+    <div className="flex flex-col items-end gap-1">
+      <div className="flex gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!studentId || downloading !== null}
+          onClick={() => void download("csv")}
+        >
+          {downloading === "csv" ? "Preparing…" : "Download (CSV)"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={!studentId || downloading !== null}
+          onClick={() => void download("pdf")}
+        >
+          {downloading === "pdf" ? "Preparing…" : "Download (PDF)"}
+        </Button>
+      </div>
+      {error ? <ErrorNote message={error} /> : null}
+    </div>
+  )
+}
+
+function GuidanceReportSection({
+  report,
+  studentId,
+}: {
+  report: GuidanceReport | undefined
+  studentId: string | null
+}) {
+  return (
     <Section
       title="Guidance report"
-      description="The server's aggregate for this student: behavioral notes, consultations, interventions and risk-alert history in one view."
-      actions={
-        <div className="flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!studentId || downloading !== null}
-            onClick={() => void download("csv")}
-          >
-            {downloading === "csv" ? "Preparing…" : "Download (CSV)"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={!studentId || downloading !== null}
-            onClick={() => void download("xlsx")}
-          >
-            {downloading === "xlsx" ? "Preparing…" : "Download (XLSX)"}
-          </Button>
-        </div>
-      }
+      description="The server's aggregate for this student: behavioral notes, consultations, interventions, assessment results and risk-alert history in one view."
+      actions={<GuidanceReportDownload studentId={studentId} />}
     >
-      {error ? <ErrorNote message={error} /> : null}
       {!report ? (
         <EmptyState message="The guidance report for this student is not available." />
       ) : (

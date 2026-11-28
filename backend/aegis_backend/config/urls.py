@@ -2,10 +2,12 @@
 AEGIS Backend URL Configuration.
 """
 
+from urllib.parse import urlsplit
+
 from django.contrib import admin
-from django.urls import path, include
+from django.urls import path, re_path, include
 from django.conf import settings
-from django.conf.urls.static import static
+from django.views.static import serve as media_serve
 
 from apps.cms.views import StrapiAnnouncementWebhookView
 from core.health import health, ready
@@ -35,10 +37,18 @@ urlpatterns = [
 if getattr(settings, "ENABLE_ADMIN_SITE", True):
     urlpatterns.insert(0, path("admin/", admin.site.urls))
 
-# shortcut: uploaded files (profile photos) are served from the service's own
-# disk because no object storage is configured. Serving them in production is
-# not the usual advice for `static()`, but the disk is ephemeral anyway: a
-# redeploy loses the files, and the alternative is a 404 for every photo the
-# client uploads during a visit. Move to object storage when uploads must
-# survive a deploy.
-urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+# Uploaded files (profile photos) are served from the service's own disk when
+# no object storage is configured. `django.conf.urls.static.static()` refuses
+# to do this with DEBUG=False, so production returned 404 for every photo even
+# though the file existed. `serve` itself has no DEBUG gate; it uses
+# `safe_join`, so traversal is still refused. An absolute MEDIA_URL means an
+# object store already serves the files and nothing is mounted here.
+_media_url = urlsplit(settings.MEDIA_URL)
+if not _media_url.scheme and not _media_url.netloc:
+    urlpatterns += [
+        re_path(
+            r"^%s(?P<path>.*)$" % settings.MEDIA_URL.lstrip("/"),
+            media_serve,
+            {"document_root": settings.MEDIA_ROOT},
+        )
+    ]

@@ -55,6 +55,7 @@ import {
   useFacultyTargetStudents,
   useGenerateAssessmentDraft,
   useReviewAssessment,
+  useUpdateFacultyAssessmentQuestion,
   type AssessmentQuestionType,
   type FacultyAssessment,
   type FacultyAssessmentQuestion,
@@ -806,8 +807,171 @@ function AddQuestionForm({
   )
 }
 
+/**
+ * Correct an existing question in place.
+ *
+ * Available on a published assessment too: the server allows an update there
+ * on purpose, so a typo found once students can see the assessment is still
+ * fixable. Adding and deleting questions remain blocked after deployment.
+ */
+function EditQuestionForm({
+  question,
+  onClose,
+}: {
+  question: FacultyAssessmentQuestion
+  onClose: () => void
+}) {
+  const update = useUpdateFacultyAssessmentQuestion()
+
+  const [questionText, setQuestionText] = useState(question.question_text)
+  const [questionType, setQuestionType] = useState<AssessmentQuestionType>(
+    question.question_type
+  )
+  const [order, setOrder] = useState(String(question.order))
+  const [options, setOptions] = useState((question.options ?? []).join("\n"))
+  const [correctAnswer, setCorrectAnswer] = useState(
+    question.correct_answer ?? ""
+  )
+
+  const parsedOrder = Number(order)
+  const orderInvalid = !Number.isInteger(parsedOrder) || parsedOrder <= 0
+
+  const needsOptions = OPTIONS_BEARING_QUESTION_TYPES.includes(questionType)
+  const optionsList = options
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const optionsInvalid = needsOptions && optionsList.length < 2
+
+  const textBlank = questionText.trim().length === 0
+  const canSubmit =
+    !textBlank && !orderInvalid && !optionsInvalid && !update.isPending
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!canSubmit) return
+    try {
+      await update.mutateAsync({
+        id: question.id,
+        assessment: question.assessment,
+        question_text: questionText.trim(),
+        question_type: questionType,
+        order: parsedOrder,
+        options: needsOptions ? optionsList : null,
+        correct_answer: correctAnswer.trim() || null,
+      })
+      onClose()
+    } catch {
+      // Surfaced from `update.isError`; the form stays open with the edit.
+    }
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="space-y-3">
+      <Field
+        label="Question text"
+        id={`faculty-edit-question-text-${question.id}`}
+        required
+        value={questionText}
+        onChange={setQuestionText}
+      />
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor={`faculty-edit-question-type-${question.id}`}>
+            Type
+          </Label>
+          <Select
+            value={questionType}
+            onValueChange={(value) =>
+              setQuestionType(value as AssessmentQuestionType)
+            }
+          >
+            <SelectTrigger id={`faculty-edit-question-type-${question.id}`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ASSESSMENT_QUESTION_TYPES.map((type) => (
+                <SelectItem key={type} value={type}>
+                  {ASSESSMENT_QUESTION_TYPE_LABELS[type]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor={`faculty-edit-question-order-${question.id}`}>
+            Order
+          </Label>
+          <Input
+            id={`faculty-edit-question-order-${question.id}`}
+            type="number"
+            min={1}
+            aria-invalid={orderInvalid || undefined}
+            value={order}
+            onChange={(event) => setOrder(event.target.value)}
+          />
+        </div>
+      </div>
+
+      {needsOptions ? (
+        <div className="space-y-1.5">
+          <Label htmlFor={`faculty-edit-question-options-${question.id}`}>
+            Options (one per line)
+          </Label>
+          <textarea
+            id={`faculty-edit-question-options-${question.id}`}
+            rows={3}
+            value={options}
+            aria-invalid={optionsInvalid || undefined}
+            onChange={(event) => setOptions(event.target.value)}
+            className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          {optionsInvalid ? (
+            <p role="alert" className="text-xs text-destructive">
+              This type needs at least two options.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="space-y-1.5">
+        <Label htmlFor={`faculty-edit-question-answer-${question.id}`}>
+          Correct answer
+        </Label>
+        <Input
+          id={`faculty-edit-question-answer-${question.id}`}
+          value={correctAnswer}
+          onChange={(event) => setCorrectAnswer(event.target.value)}
+        />
+      </div>
+
+      {update.isError ? (
+        <ErrorNote message={normalizeApiError(update.error).message} />
+      ) : null}
+
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" size="sm" disabled={!canSubmit}>
+          {update.isPending ? "Saving…" : "Save question"}
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={update.isPending}
+          onClick={onClose}
+        >
+          Cancel
+        </Button>
+      </div>
+    </form>
+  )
+}
+
 function QuestionsBlock({ assessment }: { assessment: FacultyAssessment }) {
   const questionsQuery = useFacultyAssessmentQuestions(assessment.id)
+  const [editingId, setEditingId] = useState<string | null>(null)
 
   if (questionsQuery.isLoading) {
     return <Skeleton className="h-16 w-full" aria-hidden="true" />
@@ -836,29 +1000,50 @@ function QuestionsBlock({ assessment }: { assessment: FacultyAssessment }) {
               key={question.id}
               className="rounded-md border border-border p-3 text-sm"
             >
-              <p className="font-medium">
-                {question.order}. {question.question_text}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {ASSESSMENT_QUESTION_TYPE_LABELS[question.question_type]}
-                {question.correct_answer
-                  ? ` · answer: ${question.correct_answer}`
-                  : ""}
-              </p>
-              {question.options?.length ? (
-                <ul className="mt-1 list-inside list-disc text-xs text-muted-foreground">
-                  {question.options.map((option) => (
-                    <li key={option}>{option}</li>
-                  ))}
-                </ul>
-              ) : null}
+              {editingId === question.id ? (
+                <EditQuestionForm
+                  question={question}
+                  onClose={() => setEditingId(null)}
+                />
+              ) : (
+                <>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="font-medium">
+                      {question.order}. {question.question_text}
+                    </p>
+                    {/* Editing survives deployment, so the control is offered
+                        on a published assessment too. */}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => setEditingId(question.id)}
+                    >
+                      Edit
+                    </Button>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {ASSESSMENT_QUESTION_TYPE_LABELS[question.question_type]}
+                    {question.correct_answer
+                      ? ` · answer: ${question.correct_answer}`
+                      : ""}
+                  </p>
+                  {question.options?.length ? (
+                    <ul className="mt-1 list-inside list-disc text-xs text-muted-foreground">
+                      {question.options.map((option) => (
+                        <li key={option}>{option}</li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </>
+              )}
             </li>
           ))}
         </ol>
       )}
 
-      {/* `perform_create` rejects a question on a published assessment, so the
-          form is only offered while the assessment is still a draft. */}
+      {/* `perform_create` rejects adding a question to a published
+          assessment, so the add form is only offered while it is a draft. */}
       {!assessment.is_published ? (
         <AddQuestionForm assessment={assessment} questions={questions} />
       ) : null}
@@ -918,7 +1103,9 @@ function ResultsForAssessment({
             if (!row) return []
             return [
               <TableRow key={studentId}>
-                <TableCell>{row.student_name}</TableCell>
+                <TableCell className="font-medium text-destructive">
+                  {row.student_name}
+                </TableCell>
                 <TableCell>
                   <Badge status={row.status} variant="outline">
                     {row.status}
@@ -1219,11 +1406,11 @@ export function FacultyAssessmentsPage() {
       <p className="text-xs text-muted-foreground">
         The server scopes this list to academic assessments you created. An
         assessment starts as a draft, cannot be deployed without at least one
-        question, and cannot be edited or deleted once published. An
-        AI-generated draft additionally needs a human approval before the server
-        will publish it. Percentages are 0&ndash;100, not a 0&ndash;1 ratio.
-        Wellness and behavioral assessments remain on the guidance assessments
-        page.
+        question, and once published its questions can still be corrected but
+        not added or removed. An AI-generated draft additionally needs a human
+        approval before the server will publish it. Percentages are
+        0&ndash;100, not a 0&ndash;1 ratio. Wellness and behavioral assessments
+        remain on the guidance assessments page.
       </p>
     </div>
   )

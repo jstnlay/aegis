@@ -423,6 +423,28 @@ class ImportJobCreateApiTest(DataImportApiBase):
         self.assertEqual(job.records.count(), 2)
         self.assertEqual(Grade.objects.count(), 2)
 
+    def test_import_type_is_detected_from_the_header_row(self):
+        self._auth(self.admin_user)
+        resp = self.client.post(
+            "/api/v1/data-import/jobs/",
+            {"file": make_csv("student_id,section,date,status\nS1,A,2026-01-01,present\n")},
+            format="multipart",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["import_type"], "attendance")
+
+    def test_an_unrecognisable_header_is_refused(self):
+        self._auth(self.admin_user)
+        resp = self.client.post(
+            "/api/v1/data-import/jobs/",
+            {"file": make_csv("foo,bar\n1,2\n")},
+            format="multipart",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            resp.data["error"]["code"], ImportErrorCode.MISSING_REQUIRED_COLUMN
+        )
+
     def test_faculty_can_create_attendance_job(self):
         self._auth(self.faculty_user)
         resp = self._upload("student_id,date,status\nS1,2026-01-01,present\n", import_type="attendance")

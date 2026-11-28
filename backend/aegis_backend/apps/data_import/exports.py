@@ -668,10 +668,119 @@ def render_xlsx(export_type, rows, columns=None):
     return buffer.getvalue()
 
 
+def _pdf_text(value):
+    """A PDF literal-string body in WinAnsi, safe for the content stream."""
+    text = _format(value).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    return text.encode("latin-1", "replace").decode("latin-1")
+
+
+def _pdf_cell(value, width, font_size):
+    """Truncate one cell to the column width, in points."""
+    text = _pdf_text(value)
+    # Helvetica's average glyph is about half the point size.
+    limit = max(1, int(width / (font_size * 0.5)))
+    return text if len(text) <= limit else text[: max(0, limit - 1)] + "…"
+
+
+def render_pdf(export_type, rows, columns=None):
+    """
+    Render a landscape A4 table PDF with no third-party dependency.
+
+    The output is deliberately plain: a header row, one line per record and
+    page numbers. It exists so Reports can offer a human-readable file that
+    needs no spreadsheet, not as a typeset document.
+    """
+    columns = columns if columns is not None else _COLUMN_MAP[export_type]
+    page_width, page_height = 842, 595
+    margin = 24
+    font_size = 7
+    line_height = 10
+    table_width = page_width - 2 * margin
+    col_width = table_width / max(1, len(columns))
+    rows_per_page = int((page_height - 2 * margin - 28) / line_height)
+
+    body = [[_format(row.get(col, "")) for col in columns] for row in rows]
+    pages = [body[i : i + rows_per_page] for i in range(0, len(body), rows_per_page)] or [[]]
+
+    objects = []
+
+    def add(obj):
+        objects.append(obj)
+        return len(objects)
+
+    catalog = add("<< /Type /Catalog /Pages 2 0 R >>")
+    pages_obj = add("")  # filled after page ids are known
+    font = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    bold = add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>")
+    page_ids = []
+
+    for page_number, page_rows in enumerate(pages, start=1):
+        commands = ["BT"]
+        y = page_height - margin - 12
+        x = margin
+        for col in columns:
+            commands.append(
+                f"/F2 {font_size} Tf 1 0 0 1 {x:.1f} {y:.1f} Tm "
+                f"({_pdf_cell(col, col_width, font_size)}) Tj"
+            )
+            x += col_width
+        y -= line_height
+        commands.append(f"/F1 {font_size} Tf")
+        for record in page_rows:
+            x = margin
+            for value in record:
+                commands.append(
+                    f"1 0 0 1 {x:.1f} {y:.1f} Tm "
+                    f"({_pdf_cell(value, col_width, font_size)}) Tj"
+                )
+                x += col_width
+            y -= line_height
+            if y < margin + 12:
+                break
+        commands.append(f"1 0 0 1 {margin} {margin - 6} Tm (Page {page_number} of {len(pages)}) Tj")
+        commands.append("ET")
+        stream = "\n".join(commands).encode("latin-1", "replace")
+        content_id = add(
+            f"<< /Length {len(stream)} >>\nstream\n{stream.decode('latin-1')}\nendstream"
+        )
+        page_id = add(
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {page_width} {page_height}] "
+            f"/Resources << /Font << /F1 {font} 0 R /F2 {bold} 0 R >> >> "
+            f"/Contents {content_id} 0 R >>"
+        )
+        page_ids.append(page_id)
+
+    objects[pages_obj - 1] = (
+        f"<< /Type /Pages /Kids [{' '.join(f'{pid} 0 R' for pid in page_ids)}] "
+        f"/Count {len(page_ids)} >>"
+    )
+
+    out = io.BytesIO()
+    out.write(b"%PDF-1.4\n")
+    offsets = [0]
+    for index, obj in enumerate(objects, start=1):
+        offsets.append(out.tell())
+        out.write(f"{index} 0 obj\n{obj}\nendobj\n".encode("latin-1", "replace"))
+    xref_at = out.tell()
+    out.write(f"xref\n0 {len(objects) + 1}\n".encode("latin-1"))
+    out.write(b"0000000000 65535 f \n")
+    for offset in offsets[1:]:
+        out.write(f"{offset:010d} 00000 n \n".encode("latin-1"))
+    out.write(
+        (
+            f"trailer\n<< /Size {len(objects) + 1} /Root {catalog} 0 R >>\n"
+            f"startxref\n{xref_at}\n%%EOF\n"
+        ).encode("latin-1")
+    )
+    return out.getvalue()
+
+
 def build_export_payload(export_type, rows, file_format, columns=None):
     """Return the raw file bytes for the given format."""
     if file_format == ExportFormat.CSV:
         return render_csv(export_type, rows, columns)
+    if file_format == ExportFormat.PDF:
+        return render_pdf(export_type, rows, columns)
     return render_xlsx(export_type, rows, columns)
 
 

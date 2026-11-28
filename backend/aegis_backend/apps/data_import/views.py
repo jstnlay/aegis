@@ -97,6 +97,78 @@ def _detect_file_type(uploaded_file):
     return FileType.CSV
 
 
+def _header_names(uploaded_file, file_type):
+    """Read the first row of an upload as normalized column names."""
+    import csv
+    import io
+
+    uploaded_file.seek(0)
+    try:
+        if file_type == FileType.XLSX:
+            from openpyxl import load_workbook
+
+            workbook = load_workbook(
+                io.BytesIO(uploaded_file.read()), read_only=True, data_only=True
+            )
+            try:
+                sheet = workbook.active
+                row = next(sheet.iter_rows(values_only=True), ())
+            finally:
+                workbook.close()
+            values = list(row)
+        else:
+            raw = uploaded_file.read()
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("windows-1252", "replace")
+            values = next(csv.reader(io.StringIO(text)), [])
+    except Exception:
+        return []
+    finally:
+        uploaded_file.seek(0)
+    return [
+        str(value).strip().lower().replace(" ", "_")
+        for value in values
+        if value is not None and str(value).strip()
+    ]
+
+
+def _detect_import_type(uploaded_file):
+    """
+    Pick the import type from the uploaded header row.
+
+    The administrator no longer chooses a type in the UI; the required
+    columns are a stable, server-owned contract, so matching them is safer
+    than guessing from a filename.  More specific schemas are tested first
+    because ``student_id`` alone appears in three of them.
+    """
+    if uploaded_file is None:
+        return None
+    file_type = _detect_file_type(uploaded_file)
+    headers = set(_header_names(uploaded_file, file_type))
+    if not headers:
+        return None
+
+    from .importers.base import (
+        ATTENDANCE_REQUIRED_COLUMNS,
+        GRADE_REQUIRED_COLUMNS,
+        GUIDANCE_REQUIRED_COLUMNS,
+        STUDENT_REQUIRED_COLUMNS,
+    )
+
+    candidates = (
+        (ImportType.STUDENTS, STUDENT_REQUIRED_COLUMNS),
+        (ImportType.GUIDANCE_RECORDS, GUIDANCE_REQUIRED_COLUMNS),
+        (ImportType.ATTENDANCE, ATTENDANCE_REQUIRED_COLUMNS),
+        (ImportType.GRADES, GRADE_REQUIRED_COLUMNS),
+    )
+    for import_type, required in candidates:
+        if set(required).issubset(headers):
+            return import_type
+    return None
+
+
 class ImportJobViewSet(viewsets.ModelViewSet):
     """Create, list, and retrieve import jobs with per-row results."""
 
@@ -163,7 +235,34 @@ class ImportJobViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data, context={"request": request})
+        data = request.data
+        uploaded = request.FILES.get("file")
+        # Detect the type from the header row when the caller did not name one.
+        # Without a file there is nothing to detect, so fall through and let
+        # the serializer report the missing file field (with its details).
+        if (
+            (not data.get("import_type") or data.get("import_type") == "auto")
+            and uploaded is not None
+        ):
+            detected = _detect_import_type(uploaded)
+            if detected is None:
+                return Response(
+                    {
+                        "success": False,
+                        "error": {
+                            "code": ImportErrorCode.MISSING_REQUIRED_COLUMN,
+                            "message": (
+                                "Could not tell what this file contains. "
+                                "Check that its header row matches one of the "
+                                "column guides."
+                            ),
+                        },
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            data = data.copy()
+            data["import_type"] = detected
+        serializer = self.get_serializer(data=data, context={"request": request})
         serializer.is_valid(raise_exception=True)
 
         uploaded_file = serializer.validated_data["file"]
@@ -400,7 +499,7 @@ class ExportViewMixin(APIView):
                     "success": False,
                     "error": {
                         "code": ExportErrorCode.UNSUPPORTED_FORMAT,
-                        "message": "Unsupported file format. Use 'csv' or 'xlsx'.",
+                        "message": "Unsupported file format. Use 'csv', 'xlsx' or 'pdf'.",
                     },
                 },
                 status=status.HTTP_400_BAD_REQUEST,
@@ -489,6 +588,8 @@ class ExportViewMixin(APIView):
         content_type = (
             "text/csv; charset=utf-8"
             if file_format == ExportFormat.CSV
+            else "application/pdf"
+            if file_format == ExportFormat.PDF
             else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         )
         response = HttpResponse(payload, content_type=content_type)

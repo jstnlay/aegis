@@ -1,5 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react"
-import { beforeEach, expect, it, vi } from "vitest"
+import { fireEvent, render, screen, act } from "@testing-library/react"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { NotificationPreviews } from "./NotificationPreviews"
 
 const state = vi.hoisted(() => ({
@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
     message: string
     is_read: boolean
     created_at: string
+    notification_type?: string
   }>,
   markRead: vi.fn(),
   notifications: vi.fn(),
@@ -39,7 +40,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   sessionStorage.clear()
   state.userId = "user-1"
-  state.items = Array.from({ length: 4 }, (_, index) => ({
+  state.items = Array.from({ length: 5 }, (_, index) => ({
     id: `n-${index}`,
     title: `Update ${index}`,
     message: `Details ${index}`,
@@ -48,61 +49,62 @@ beforeEach(() => {
   }))
 })
 
-it("shows at most two previews and promotes the next queued update on dismiss", () => {
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+it("shows at most three compact toasts, newest first", () => {
   render(<NotificationPreviews />)
-  expect(screen.getAllByRole("article")).toHaveLength(2)
-  expect(screen.getByText("Update 3")).toBeInTheDocument()
+  expect(screen.getAllByRole("article")).toHaveLength(3)
+  expect(screen.getByText("Update 4")).toBeInTheDocument()
   expect(screen.queryByText("Update 1")).not.toBeInTheDocument()
-  fireEvent.click(
-    screen.getByRole("button", { name: "Dismiss preview: Update 3" })
-  )
-  expect(screen.queryByText("Update 3")).not.toBeInTheDocument()
-  expect(screen.getByText("Update 1")).toBeInTheDocument()
-  expect(screen.getAllByRole("article")).toHaveLength(2)
-  expect(state.markRead).not.toHaveBeenCalled()
   expect(state.notifications).toHaveBeenCalledWith()
 })
 
-it("clears the entire preview queue without marking read and still shows future updates", () => {
-  const { rerender } = render(<NotificationPreviews />)
-  fireEvent.click(screen.getByRole("button", { name: "Clear all" }))
-  expect(screen.queryByRole("article")).not.toBeInTheDocument()
-  expect(state.markRead).not.toHaveBeenCalled()
-  expect(state.items).toHaveLength(4)
-  state.items = [
-    ...state.items,
-    { ...state.items[0]!, id: "future", title: "Future update" },
-  ]
-  rerender(<NotificationPreviews />)
-  expect(screen.getByText("Future update")).toBeInTheDocument()
-  expect(screen.queryByText("Update 3")).not.toBeInTheDocument()
-})
-
-it("opens full details and marks read only when View is clicked", () => {
+it("dismisses one toast without marking it read", () => {
   render(<NotificationPreviews />)
   fireEvent.click(
-    screen.getByRole("button", { name: "View notification: Update 3" })
+    screen.getByRole("button", { name: "Dismiss notification: Update 4" })
   )
-  expect(screen.getByRole("dialog")).toHaveTextContent("Update 3")
-  expect(state.markRead).toHaveBeenCalledWith("n-3", expect.any(Object))
-  expect(screen.getAllByRole("article")).toHaveLength(2)
+  expect(screen.queryByText("Update 4")).not.toBeInTheDocument()
+  expect(screen.getByText("Update 3")).toBeInTheDocument()
+  expect(state.markRead).not.toHaveBeenCalled()
 })
 
-it("remembers dismissals for this session without affecting another user's previews", () => {
+it("opens full details and marks read only when Open is clicked", () => {
+  render(<NotificationPreviews />)
+  fireEvent.click(
+    screen.getByRole("button", { name: "View notification: Update 4" })
+  )
+  expect(screen.getByRole("dialog")).toHaveTextContent("Update 4")
+  expect(state.markRead).toHaveBeenCalledWith("n-4", expect.any(Object))
+})
+
+it("auto-dismisses a toast after its lifetime", () => {
+  vi.useFakeTimers()
+  render(<NotificationPreviews />)
+  expect(screen.getByText("Update 4")).toBeInTheDocument()
+  act(() => {
+    vi.advanceTimersByTime(8_000)
+  })
+  expect(screen.queryByText("Update 4")).not.toBeInTheDocument()
+})
+
+it("remembers dismissals for this session without affecting another user", () => {
   const { unmount } = render(<NotificationPreviews />)
   fireEvent.click(
-    screen.getByRole("button", { name: "Dismiss preview: Update 3" })
+    screen.getByRole("button", { name: "Dismiss notification: Update 4" })
   )
   unmount()
   const next = render(<NotificationPreviews />)
-  expect(screen.queryByText("Update 3")).not.toBeInTheDocument()
+  expect(screen.queryByText("Update 4")).not.toBeInTheDocument()
   state.userId = "user-2"
   next.rerender(<NotificationPreviews />)
-  expect(screen.getByText("Update 3")).toBeInTheDocument()
+  expect(screen.getByText("Update 4")).toBeInTheDocument()
 })
 
-it("shows newly fetched unread updates and excludes already read notifications", () => {
-  state.items = [{ ...state.items[0]!, is_read: true }]
+it("excludes already read notifications", () => {
+  state.items = state.items.map((item) => ({ ...item, is_read: true }))
   const { rerender } = render(<NotificationPreviews />)
   expect(screen.queryByRole("article")).not.toBeInTheDocument()
   state.items = [
@@ -111,5 +113,4 @@ it("shows newly fetched unread updates and excludes already read notifications",
   ]
   rerender(<NotificationPreviews />)
   expect(screen.getByText("New arrival")).toBeInTheDocument()
-  expect(screen.queryByText("Update 0")).not.toBeInTheDocument()
 })

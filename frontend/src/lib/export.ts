@@ -5,7 +5,7 @@ import { apiClient } from "@/lib/api"
  *
  * These endpoints return a **file**, not a job resource, so they are a
  * download and not a query. `?file_format` is required and anything other
- * than csv/xlsx is rejected with a 400.
+ * than csv/xlsx/pdf is rejected with a 400.
  *
  * Lives in `lib/` rather than in the admin feature because both the admin
  * data page and the faculty import page drive the same endpoint.
@@ -43,7 +43,7 @@ const EXPORT_PATH: Record<ExportKind, string> = {
  * uploaded unchanged.
  */
 export type ExportSchema = "standard" | "reimport"
-export type ExportFormat = "csv" | "xlsx"
+export type ExportFormat = "csv" | "xlsx" | "pdf"
 
 /**
  * Trigger a controlled export download.

@@ -320,6 +320,32 @@ class StudentInteractionWriteTest(RecommendationsTestBase):
                 )
                 self.assertEqual(response.status_code, 201)
 
+    def test_student_without_a_profile_is_rejected_not_500(self):
+        """
+        A student role without a profile row must be refused with a readable
+        error. Reading `request.user.student_profile` directly raised, which the
+        browser surfaced as an unexplained failure on the recommendation
+        buttons.
+        """
+        item = self._make_item("Algebra practice")
+        profileless = User.objects.create_user(
+            email="rec_profileless@test.com",
+            password="pass12345",
+            first_name="No",
+            last_name="Profile",
+            role="student",
+        )
+        self._auth(profileless)
+
+        response = self.client.post(
+            "/api/v1/recommendations/interactions/",
+            {"learning_item": str(item.id), "interaction_type": "viewed"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("student profile", response.data["detail"])
+
     def test_staff_cannot_write_interactions_for_a_student(self):
         """
         A preference signal attributed to someone who did not express it

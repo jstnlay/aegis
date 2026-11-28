@@ -21,13 +21,19 @@ export async function loginRequest(
   rememberMe = false
 ): Promise<LoginResponse> {
   try {
-    const { data } = await apiClient.post<LoginResponse>("/auth/login/", {
-      email,
-      password,
-      // Session length only: ticked keeps the session for a day, unticked
-      // leaves it idle-bounded at 15 minutes. It grants no permission.
-      remember_me: rememberMe,
-    })
+    const { data } = await apiClient.post<LoginResponse>(
+      "/auth/login/",
+      {
+        email,
+        password,
+        // Session length only: ticked keeps the session for a day, unticked
+        // leaves it idle-bounded at 15 minutes. It grants no permission.
+        remember_me: rememberMe,
+      },
+      // A cold instance needs most of a minute to answer; the default request
+      // timeout would abort before the server had a chance to wake.
+      { timeout: 60_000 }
+    )
     return data
   } catch (error) {
     throw normalizeApiError(error)

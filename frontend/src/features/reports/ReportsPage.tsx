@@ -185,7 +185,7 @@ export function ReportsPage() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="csv">CSV</SelectItem>
-                <SelectItem value="xlsx">Excel</SelectItem>
+                <SelectItem value="pdf">PDF</SelectItem>
               </SelectContent>
             </Select>
           </div>

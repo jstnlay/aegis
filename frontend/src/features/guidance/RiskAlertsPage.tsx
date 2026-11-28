@@ -1,4 +1,4 @@
-import { ShieldAlert } from "lucide-react"
+import { ShieldAlert, Trash2 } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react"
 
 import { Badge } from "@/components/ui/badge"
@@ -29,6 +29,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
+import { SearchableSelect } from "@/components/ui/searchable-select"
 import { MetricCard } from "@/components/ui/metric-card"
 import { useDataTablePagination } from "@/components/ui/data-table-pagination"
 import { orderRows, type DataTableSort } from "@/components/ui/data-table-sort"
@@ -45,6 +47,7 @@ import {
   filterRiskAlerts,
   riskFactorLabel,
   useCreateRiskAlert,
+  useDeleteRiskAlert,
   useRiskAlertTransition,
   useRiskAlerts,
   useStudentRoster,
@@ -295,30 +298,26 @@ function NewAlertDialog() {
                 *
               </span>
             </div>
-            <Select
+            <SearchableSelect
+              id="alert-student"
+              label="Student"
               value={studentId}
-              onValueChange={setStudentId}
+              onChange={setStudentId}
+              required
               disabled={rosterQuery.isLoading || roster.length === 0}
-            >
-              <SelectTrigger id="alert-student" aria-required="true">
-                <SelectValue
-                  placeholder={
-                    rosterQuery.isLoading
-                      ? "Loading students"
-                      : roster.length === 0
-                        ? "No students in roster"
-                        : "Select a student"
-                  }
-                />
-              </SelectTrigger>
-              <SelectContent>
-                {roster.map((entry) => (
-                  <SelectItem key={entry.id} value={entry.id}>
-                    {entry.name} — {entry.code}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              placeholder={
+                rosterQuery.isLoading
+                  ? "Loading students"
+                  : roster.length === 0
+                    ? "No students in roster"
+                    : "Select a student"
+              }
+              searchPlaceholder="Search by name or student number"
+              options={roster.map((entry) => ({
+                value: entry.id,
+                label: `${entry.name} — ${entry.code}`,
+              }))}
+            />
             <p className="text-xs text-muted-foreground">
               The roster comes from enrollments, which is the only student list
               a counselor can read.
@@ -389,16 +388,27 @@ export function RiskAlertsPage() {
   const alertsQuery = useRiskAlerts()
   const rosterQuery = useStudentRoster()
   const transition = useRiskAlertTransition()
+  const remove = useDeleteRiskAlert()
 
   const [status, setStatus] = useState<RiskAlertStatus | "all">("all")
   const [riskLevel, setRiskLevel] = useState<RiskLevel | "all">("all")
+  const [sectionName, setSectionName] = useState<string>("all")
   const [search, setSearch] = useState("")
+  const [pendingDelete, setPendingDelete] = useState<RiskAlert | null>(null)
 
   const alerts = useMemo(() => alertsQuery.data ?? [], [alertsQuery.data])
 
+  const sectionOptions = useMemo(() => {
+    const names = new Set<string>()
+    for (const alert of alerts) {
+      if (alert.section_name) names.add(alert.section_name)
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b))
+  }, [alerts])
+
   const visible = useMemo(
-    () => filterRiskAlerts(alerts, { status, riskLevel, search }),
-    [alerts, status, riskLevel, search]
+    () => filterRiskAlerts(alerts, { status, riskLevel, sectionName, search }),
+    [alerts, status, riskLevel, sectionName, search]
   )
 
   const counts = useMemo(() => countAlertsByStatus(alerts), [alerts])
@@ -419,7 +429,10 @@ export function RiskAlertsPage() {
   }, [rosterQuery.data])
 
   const isFiltered =
-    status !== "all" || riskLevel !== "all" || search.trim().length > 0
+    status !== "all" ||
+    riskLevel !== "all" ||
+    sectionName !== "all" ||
+    search.trim().length > 0
 
   const columns = useMemo<readonly DataTableColumn<RiskAlert>[]>(
     () => [
@@ -440,6 +453,15 @@ export function RiskAlertsPage() {
             ) : null}
           </>
         ),
+      },
+      {
+        key: "section",
+        header: "Section",
+        sortValue: (row) => row.section_name ?? "",
+        sortTieBreak: (row) => row.student_name,
+        cellClassName: "text-sm text-muted-foreground",
+        cell: (row) =>
+          row.section_name || <span className="text-muted-foreground">—</span>,
       },
       {
         key: "riskLevel",
@@ -511,14 +533,27 @@ export function RiskAlertsPage() {
         key: "actions",
         header: "Actions",
         cell: (row) => (
-          <TransitionButtons
-            alert={row}
-            isPending={transition.isPending}
-            isPendingThisAlert={
-              transition.isPending && transition.variables?.id === row.id
-            }
-            onTransition={(input) => transition.mutate(input)}
-          />
+          <div className="flex flex-wrap items-center gap-1.5">
+            <TransitionButtons
+              alert={row}
+              isPending={transition.isPending}
+              isPendingThisAlert={
+                transition.isPending && transition.variables?.id === row.id
+              }
+              onTransition={(input) => transition.mutate(input)}
+            />
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              className="text-destructive hover:text-destructive"
+              aria-label={`Delete risk alert for ${row.student_name}`}
+              onClick={() => setPendingDelete(row)}
+            >
+              <Trash2 aria-hidden="true" className="size-3.5" />
+              Delete
+            </Button>
+          </div>
         ),
       },
     ],
@@ -540,7 +575,7 @@ export function RiskAlertsPage() {
   const { pagination, pageRows, setPageSize } = useDataTablePagination(
     sorted,
     PAGE_SIZE,
-    `alerts:${status}:${riskLevel}:${search}`
+    `alerts:${status}:${riskLevel}:${sectionName}:${search}`
   )
 
   return (
@@ -631,7 +666,7 @@ export function RiskAlertsPage() {
             onChange={setStatus}
           />
 
-          <div className="guidance-filter-bar grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="guidance-filter-bar grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="space-y-1.5">
               <Label htmlFor="alert-filter-level">Risk level</Label>
               <Select
@@ -654,13 +689,30 @@ export function RiskAlertsPage() {
               </Select>
             </div>
 
+            <div className="space-y-1.5">
+              <Label htmlFor="alert-filter-section">Section</Label>
+              <Select value={sectionName} onValueChange={setSectionName}>
+                <SelectTrigger id="alert-filter-section">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All sections</SelectItem>
+                  {sectionOptions.map((name) => (
+                    <SelectItem key={name} value={name}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
             <div className="space-y-1.5 sm:col-span-1 lg:col-span-2">
               <Label htmlFor="alert-search">Search</Label>
               <Input
                 id="alert-search"
                 type="search"
                 value={search}
-                placeholder="Student, counselor, or risk factor"
+                placeholder="Student, section, counselor, or risk factor"
                 onChange={(event) => setSearch(event.target.value)}
               />
             </div>
@@ -718,6 +770,26 @@ export function RiskAlertsPage() {
         on the Guidance dashboard. Only the transitions the backend accepts from
         each status are offered.
       </p>
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null)
+        }}
+        title="Delete this risk alert?"
+        description={
+          pendingDelete
+            ? `The alert for ${pendingDelete.student_name} will be removed permanently. This cannot be undone.`
+            : ""
+        }
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (!pendingDelete) return
+          remove.mutate(pendingDelete.id, {
+            onSuccess: () => setPendingDelete(null),
+          })
+        }}
+      />
     </div>
   )
 }

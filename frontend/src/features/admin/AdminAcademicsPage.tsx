@@ -15,7 +15,7 @@ import {
   UsersRound,
   type LucideIcon,
 } from "lucide-react"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -28,6 +28,15 @@ import {
 } from "@/components/ui/card"
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table"
 import { useDataTablePagination } from "@/components/ui/data-table-pagination"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { ErrorNote } from "@/components/feedback/Feedback"
 import {
   useAcademicYears,
@@ -613,9 +622,29 @@ function SectionsCard() {
     form.grade_level !== "" &&
     form.academic_year !== ""
 
+  const [search, setSearch] = useState("")
+  const [gradeLevel, setGradeLevel] = useState("all")
+
+  /*
+   * Client-side, like every other list in the app: the viewset declares no
+   * `?grade_level=` filter, so the fetched rows are the only thing to filter.
+   * The expression is the pagination reset key so a new result starts on page 1.
+   */
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    return (list.data ?? []).filter((row) => {
+      if (gradeLevel !== "all" && row.grade_level !== gradeLevel) return false
+      if (!term) return true
+      return `${row.name} ${row.adviser_name ?? ""}`
+        .toLowerCase()
+        .includes(term)
+    })
+  }, [list.data, search, gradeLevel])
+
   const { pagination, pageRows, setPageSize } = useDataTablePagination(
-    list.data ?? [],
-    PAGE_SIZE
+    filtered,
+    PAGE_SIZE,
+    `${search}:${gradeLevel}`
   )
 
   const columns: readonly DataTableColumn<Section>[] = [
@@ -749,9 +778,38 @@ function SectionsCard() {
           />
         </form>
 
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="section-filter-grade">Filter by grade level</Label>
+            <Select value={gradeLevel} onValueChange={setGradeLevel}>
+              <SelectTrigger id="section-filter-grade">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All grade levels</SelectItem>
+                {(levels.data ?? []).map((level) => (
+                  <SelectItem key={level.id} value={level.id}>
+                    {level.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5 sm:col-span-1 lg:col-span-3">
+            <Label htmlFor="section-filter-search">Search</Label>
+            <Input
+              id="section-filter-search"
+              type="search"
+              value={search}
+              placeholder="Section or adviser"
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        </div>
+
         <AcademicRecords
           label="Sections"
-          count={list.isSuccess ? (list.data ?? []).length : undefined}
+          count={list.isSuccess ? filtered.length : undefined}
         >
           <DataTable
             caption="Sections"
@@ -764,7 +822,11 @@ function SectionsCard() {
             isLoading={list.isLoading}
             error={tableError(list, remove)}
             loadingLabel="Loading sections"
-            emptyMessage="No sections have been created."
+            emptyMessage={
+              search || gradeLevel !== "all"
+                ? "No sections match the current filters."
+                : "No sections have been created."
+            }
           />
         </AcademicRecords>
       </CardContent>
@@ -782,9 +844,22 @@ function SubjectsCard() {
     form.code.trim() !== "" &&
     form.grade_level !== ""
 
+  const [search, setSearch] = useState("")
+  const [gradeLevel, setGradeLevel] = useState("all")
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    return (list.data ?? []).filter((row) => {
+      if (gradeLevel !== "all" && row.grade_level !== gradeLevel) return false
+      if (!term) return true
+      return `${row.name} ${row.code}`.toLowerCase().includes(term)
+    })
+  }, [list.data, search, gradeLevel])
+
   const { pagination, pageRows, setPageSize } = useDataTablePagination(
-    list.data ?? [],
-    PAGE_SIZE
+    filtered,
+    PAGE_SIZE,
+    `${search}:${gradeLevel}`
   )
 
   const columns: readonly DataTableColumn<Subject>[] = [
@@ -889,9 +964,38 @@ function SubjectsCard() {
           />
         </form>
 
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="subject-filter-grade">Filter by grade level</Label>
+            <Select value={gradeLevel} onValueChange={setGradeLevel}>
+              <SelectTrigger id="subject-filter-grade">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All grade levels</SelectItem>
+                {(levels.data ?? []).map((level) => (
+                  <SelectItem key={level.id} value={level.id}>
+                    {level.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5 sm:col-span-1 lg:col-span-3">
+            <Label htmlFor="subject-filter-search">Search</Label>
+            <Input
+              id="subject-filter-search"
+              type="search"
+              value={search}
+              placeholder="Subject name or code"
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        </div>
+
         <AcademicRecords
           label="Subjects"
-          count={list.isSuccess ? (list.data ?? []).length : undefined}
+          count={list.isSuccess ? filtered.length : undefined}
         >
           <DataTable
             caption="Subjects"
@@ -904,7 +1008,11 @@ function SubjectsCard() {
             isLoading={list.isLoading}
             error={tableError(list, remove)}
             loadingLabel="Loading subjects"
-            emptyMessage="No subjects have been created."
+            emptyMessage={
+              search || gradeLevel !== "all"
+                ? "No subjects match the current filters."
+                : "No subjects have been created."
+            }
           />
         </AcademicRecords>
       </CardContent>
@@ -938,9 +1046,24 @@ function SubjectAssignmentsCard() {
     form.academic_year !== "" &&
     form.faculty !== ""
 
+  const [search, setSearch] = useState("")
+  const [year, setYear] = useState("all")
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    return (list.data ?? []).filter((row) => {
+      if (year !== "all" && row.academic_year !== year) return false
+      if (!term) return true
+      return `${row.subject_name} ${row.subject_code} ${row.section_name} ${row.faculty_name}`
+        .toLowerCase()
+        .includes(term)
+    })
+  }, [list.data, search, year])
+
   const { pagination, pageRows, setPageSize } = useDataTablePagination(
-    list.data ?? [],
-    PAGE_SIZE
+    filtered,
+    PAGE_SIZE,
+    `${search}:${year}`
   )
 
   const columns: readonly DataTableColumn<SubjectAssignment>[] = [
@@ -968,6 +1091,13 @@ function SubjectAssignmentsCard() {
         <span className="text-sm text-muted-foreground">
           {row.faculty_name || "Unassigned"}
         </span>
+      ),
+    },
+    {
+      key: "year",
+      header: "Academic year",
+      cell: (row) => (
+        <span className="text-sm">{row.academic_year_name}</span>
       ),
     },
     {
@@ -1087,9 +1217,40 @@ function SubjectAssignmentsCard() {
           />
         </form>
 
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="assignment-filter-year">
+              Filter by academic year
+            </Label>
+            <Select value={year} onValueChange={setYear}>
+              <SelectTrigger id="assignment-filter-year">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All academic years</SelectItem>
+                {(years.data ?? []).map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5 sm:col-span-1 lg:col-span-3">
+            <Label htmlFor="assignment-filter-search">Search</Label>
+            <Input
+              id="assignment-filter-search"
+              type="search"
+              value={search}
+              placeholder="Subject, section, or faculty"
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        </div>
+
         <AcademicRecords
           label="Subject assignments"
-          count={list.isSuccess ? (list.data ?? []).length : undefined}
+          count={list.isSuccess ? filtered.length : undefined}
         >
           <DataTable
             caption="Subject assignments"
@@ -1102,7 +1263,11 @@ function SubjectAssignmentsCard() {
             isLoading={list.isLoading}
             error={tableError(list, remove)}
             loadingLabel="Loading subject assignments"
-            emptyMessage="No subject assignments have been created."
+            emptyMessage={
+              search || year !== "all"
+                ? "No subject assignments match the current filters."
+                : "No subject assignments have been created."
+            }
           />
         </AcademicRecords>
       </CardContent>
@@ -1328,6 +1493,23 @@ function EnrollmentsCard() {
     form.academic_year !== "" &&
     form.date_enrolled !== ""
 
+  const [search, setSearch] = useState("")
+  const [section, setSection] = useState("all")
+  const [status, setStatus] = useState("all")
+
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase()
+    return (list.data ?? []).filter((row) => {
+      if (section !== "all" && row.section !== section) return false
+      if (status === "active" && !row.is_active) return false
+      if (status === "inactive" && row.is_active) return false
+      if (!term) return true
+      return `${row.student_name} ${row.student_id}`
+        .toLowerCase()
+        .includes(term)
+    })
+  }, [list.data, search, section, status])
+
   /*
    * PH11.10: enrollments is the one academic-structure table that grows without
    * a bound — one row per student per section per year — so it is paginated
@@ -1335,8 +1517,9 @@ function EnrollmentsCard() {
    * administrator scans for a specific student rather than a list they re-order.
    */
   const { pagination, pageRows, setPageSize } = useDataTablePagination(
-    list.data ?? [],
-    PAGE_SIZE
+    filtered,
+    PAGE_SIZE,
+    `${search}:${section}:${status}`
   )
 
   const columns: readonly DataTableColumn<Enrollment>[] = [
@@ -1495,9 +1678,53 @@ function EnrollmentsCard() {
           />
         </form>
 
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="space-y-1.5">
+            <Label htmlFor="enrollment-filter-section">
+              Filter by section
+            </Label>
+            <Select value={section} onValueChange={setSection}>
+              <SelectTrigger id="enrollment-filter-section">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All sections</SelectItem>
+                {(sections.data ?? []).map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {item.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="enrollment-filter-status">Filter by status</Label>
+            <Select value={status} onValueChange={setStatus}>
+              <SelectTrigger id="enrollment-filter-status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                <SelectItem value="active">Active</SelectItem>
+                <SelectItem value="inactive">Inactive</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label htmlFor="enrollment-filter-search">Search</Label>
+            <Input
+              id="enrollment-filter-search"
+              type="search"
+              value={search}
+              placeholder="Student name or student ID"
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        </div>
+
         <AcademicRecords
           label="Enrollments"
-          count={list.isSuccess ? (list.data ?? []).length : undefined}
+          count={list.isSuccess ? filtered.length : undefined}
         >
           <DataTable
             caption="Enrollments"
@@ -1507,7 +1734,11 @@ function EnrollmentsCard() {
             isLoading={list.isLoading}
             error={tableError(list, remove)}
             loadingLabel="Loading enrollments"
-            emptyMessage="No enrollments have been recorded."
+            emptyMessage={
+              search || section !== "all" || status !== "all"
+                ? "No enrollments match the current filters."
+                : "No enrollments have been recorded."
+            }
             pagination={pagination}
             pageSizeOptions={PAGE_SIZE_OPTIONS}
             onPageSizeChange={setPageSize}

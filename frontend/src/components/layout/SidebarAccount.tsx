@@ -22,6 +22,7 @@ export function SidebarAccount({
   const { canInstall, promptInstall } = useInstallPrompt()
   const trigger = useRef<HTMLButtonElement>(null)
   const [signOutOpen, setSignOutOpen] = useState(false)
+  const [photoFailed, setPhotoFailed] = useState(false)
   const name = userDisplayName(user) || "Signed in"
   const photo = profilePhotoSrc(user?.profile_photo)
   const initials = name
@@ -43,11 +44,16 @@ export function SidebarAccount({
           title={`${name}${user?.email ? ` · ${user.email}` : ""}`}
         >
           <span className="app-sidebar-user-avatar" aria-hidden="true">
-            {photo ? (
+            {photo && !photoFailed ? (
               <img
                 src={photo}
                 alt=""
                 className="app-sidebar-user-avatar-image"
+                /*
+                  A photo URL that fails to load falls back to the initials
+                  rather than the browser's broken-image glyph.
+                */
+                onError={() => setPhotoFailed(true)}
               />
             ) : (
               initials

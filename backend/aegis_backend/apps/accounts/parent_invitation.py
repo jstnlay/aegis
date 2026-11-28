@@ -79,7 +79,29 @@ def nominate_parent(
         student=student,
         nominated_by=nominated_by,
     )
+    _notify_admins_of_nomination(invitation, nominated_by=nominated_by)
     return invitation, ""
+
+
+def _notify_admins_of_nomination(invitation, *, nominated_by):
+    """Put a new nomination in the administrator queue, in-app and by mail."""
+    from apps.notifications.events import dispatch_event
+
+    admins = list(User.objects.filter(role=User.Role.ADMIN, is_active=True))
+    if nominated_by is not None:
+        admins = [user for user in admins if user.pk != nominated_by.pk]
+    dispatch_event(
+        "PARENT_LINKED",
+        recipients=admins,
+        sender=nominated_by,
+        title="Parent invitation awaiting approval",
+        message=(
+            f"{invitation.full_name} was nominated as the parent of "
+            f"{invitation.student}."
+        ),
+        link="/app/admin/users",
+        deduplication_key=f"parent_nomination:{invitation.pk}",
+    )
 
 
 def approve_invitation(
@@ -218,7 +240,33 @@ def accept_invitation(
     except Exception:
         logger.exception("PARENT_INVITATION audit record failed (account still created)")
 
+    _notify_linked_parent(invitation, user)
     return user, link
+
+
+def _notify_linked_parent(invitation, parent_user):
+    """Tell the child and the administrators that the link is live."""
+    from apps.notifications.events import dispatch_event
+
+    recipients = list(
+        User.objects.filter(role=User.Role.ADMIN, is_active=True)
+    )
+    student_user = getattr(invitation.student, "user", None)
+    if student_user is not None:
+        recipients.append(student_user)
+    recipients = [user for user in recipients if user.pk != parent_user.pk]
+    dispatch_event(
+        "PARENT_LINKED",
+        recipients=recipients,
+        sender=parent_user,
+        title="Parent account linked",
+        message=(
+            f"{invitation.full_name} is now linked to "
+            f"{invitation.student}."
+        ),
+        link="/app/admin/users",
+        deduplication_key=f"parent_linked:{invitation.pk}",
+    )
 
 
 def invitation_url(raw_token: str) -> str:

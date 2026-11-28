@@ -156,7 +156,8 @@ class RecommendationsView(APIView):
         lifecycle.
         """
         if user.role == "student":
-            return user.student_profile.id == student.id
+            profile = getattr(user, "student_profile", None)
+            return profile is not None and profile.id == student.id
 
         if user.role == "parent":
             from apps.accounts.models import ParentStudentLink
@@ -195,6 +196,15 @@ class StudentInteractionView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+        # A student role without a profile row would otherwise raise on
+        # `request.user.student_profile` and surface as an opaque 500.
+        student_profile = getattr(request.user, "student_profile", None)
+        if student_profile is None:
+            return Response(
+                {"detail": "This account has no student profile."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         learning_item_id = request.data.get("learning_item")
         interaction_type = request.data.get("interaction_type")
 
@@ -227,7 +237,7 @@ class StudentInteractionView(APIView):
             )
 
         interaction = StudentInteraction.objects.create(
-            student=request.user.student_profile,
+            student=student_profile,
             learning_item=item,
             interaction_type=interaction_type,
             interaction_at=timezone.now(),

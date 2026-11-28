@@ -30,14 +30,12 @@ import {
   useCreateImportJob,
   useImportJob,
   useImportJobs,
-  useImportTemplate,
   type ExportKind,
   type ImportJobStatus,
   type ImportJobSummary,
-  type ImportType,
 } from "@/features/admin/api"
 import { normalizeApiError } from "@/lib/error"
-import { downloadCsv, type ExportSchema } from "@/lib/export"
+import type { ExportFormat, ExportSchema } from "@/lib/export"
 
 /**
  * Imports and exports.
@@ -125,8 +123,6 @@ function ImportsCard() {
   const jobsQuery = useImportJobs()
   const createJob = useCreateImportJob()
   const [file, setFile] = useState<File | null>(null)
-  const [importType, setImportType] = useState<ImportType>("grades")
-  const [sheet, setSheet] = useState("")
   const [expanded, setExpanded] = useState<string | null>(null)
 
   /*
@@ -216,82 +212,46 @@ function ImportsCard() {
         <CardHeader>
           <CardTitle>Upload a file</CardTitle>
           <CardDescription>
-            CSV or XLSX. The server detects the real type from the file&apos;s
-            contents rather than its extension. A small file finishes before you
-            get the response; a large one keeps running in the background and
-            this list refreshes itself until it is done.
+            CSV or XLSX. The server reads the header row to choose the import
+            type, and detects the real file type from the file&apos;s contents
+            rather than its extension. A small file finishes before you get the
+            response; a large one keeps running in the background and this list
+            refreshes itself until it is done.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <form
-            className="space-y-3"
+            className="flex flex-col gap-3 sm:flex-row sm:items-end"
             onSubmit={(event) => {
               event.preventDefault()
               if (!file) return
-              createJob.mutate({ file, importType, sheet })
+              createJob.mutate({ file })
             }}
           >
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <Label htmlFor="import-type">Import type</Label>
-                <Select
-                  value={importType}
-                  onValueChange={(value) => setImportType(value as ImportType)}
-                >
-                  <SelectTrigger id="import-type">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {(Object.keys(IMPORT_TYPE_LABELS) as ImportType[]).map(
-                      (type) => (
-                        <SelectItem key={type} value={type}>
-                          {IMPORT_TYPE_LABELS[type]}
-                        </SelectItem>
-                      )
-                    )}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="import-file">File</Label>
-                <Input
-                  id="import-file"
-                  type="file"
-                  accept=".csv,.xlsx"
-                  onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-                />
-              </div>
-
-              {/* XLSX only. A workbook with a README or a second sheet needs
-                  this: without a name, the server requires exactly one
-                  visible worksheet and rejects the rest. */}
-              <div className="space-y-1.5">
-                <Label htmlFor="import-sheet">Sheet (XLSX only)</Label>
-                <Input
-                  id="import-sheet"
-                  placeholder="e.g. Attendance"
-                  value={sheet}
-                  onChange={(event) => setSheet(event.target.value)}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Optional. Leave blank when the workbook has one sheet. A DepEd
-                  form (SF2, SF9 or the school&apos;s Electronic Class Record)
-                  is recognised by its sheets and needs no name here.
-                </p>
-              </div>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Label htmlFor="import-file">File</Label>
+              <Input
+                id="import-file"
+                type="file"
+                accept=".csv,.xlsx"
+                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+              />
             </div>
-
-            {createJob.isError ? (
-              <ErrorNote message={normalizeApiError(createJob.error).message} />
-            ) : null}
 
             <Button type="submit" disabled={!file || createJob.isPending}>
               {createJob.isPending ? "Processing…" : "Upload and import"}
             </Button>
           </form>
 
-          <TemplateGuide importType={importType} />
+          {createJob.isError ? (
+            <ErrorNote message={normalizeApiError(createJob.error).message} />
+          ) : null}
+
+          <p className="text-xs text-muted-foreground">
+            Required columns are listed in the column guide for each import
+            type. A file whose header row does not match one of them is
+            rejected before any record is written.
+          </p>
         </CardContent>
       </Card>
 
@@ -395,100 +355,6 @@ function ImportJobRecords({ jobId }: { jobId: string }) {
   )
 }
 
-/**
- * The column guide for the selected import type.
- *
- * Fetched rather than restated in the client, so the header row the tester
- * downloads is built from the same list the importer validates — the two
- * cannot drift. The file ships headers only: an example row would have to
- * contain an invented `student_id` or `score`, which would either be written
- * as a record that never happened or fail validation and teach the wrong
- * lesson. The tester adds their own rows beneath the headers.
- */
-function TemplateGuide({ importType }: { importType: ImportType }) {
-  const templateQuery = useImportTemplate(importType)
-  const template = templateQuery.data
-
-  return (
-    <div className="space-y-2 rounded-md border border-border p-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <p className="text-sm font-medium">Column guide</p>
-          <p className="text-xs text-muted-foreground">
-            {IMPORT_TYPE_LABELS[importType]} — required columns first, in the
-            order the importer reports a missing one.
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={!template}
-          onClick={() => {
-            if (!template) return
-            downloadCsv(`aegis-${importType}-template.csv`, [template.header])
-          }}
-        >
-          Download template (.csv)
-        </Button>
-      </div>
-
-      {templateQuery.isError ? (
-        <p className="text-xs text-muted-foreground">
-          No column guide is available for this import type.
-        </p>
-      ) : templateQuery.isLoading ? (
-        <p
-          role="status"
-          aria-busy="true"
-          className="text-xs text-muted-foreground"
-        >
-          Loading the column guide…
-        </p>
-      ) : template ? (
-        <>
-          <ul className="space-y-1">
-            {template.columns.map((column) => (
-              <li
-                key={column.name}
-                className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
-              >
-                <code className="font-mono text-xs">{column.name}</code>
-                <span
-                  className={
-                    column.required
-                      ? "text-xs font-medium text-foreground"
-                      : "text-xs text-muted-foreground"
-                  }
-                >
-                  {column.required ? "required" : "optional"}
-                </span>
-                <span className="text-xs text-muted-foreground">
-                  — {column.hint}
-                </span>
-              </li>
-            ))}
-          </ul>
-
-          {template.forbidden_columns.length > 0 ? (
-            <p className="text-xs text-muted-foreground">
-              Server-controlled, rejected if present:{" "}
-              <code className="font-mono">
-                {template.forbidden_columns.join(", ")}
-              </code>
-            </p>
-          ) : null}
-
-          <p className="text-xs text-muted-foreground">
-            The downloaded file contains these headers and no rows — add your
-            own data beneath them.
-          </p>
-        </>
-      ) : null}
-    </div>
-  )
-}
-
 const EXPORTS: readonly {
   kind: ExportKind
   label: string
@@ -518,7 +384,7 @@ const EXPORTS: readonly {
 ]
 
 function ExportsCard() {
-  const [format, setFormat] = useState<"csv" | "xlsx">("csv")
+  const [format, setFormat] = useState<ExportFormat>("csv")
   const [schema, setSchema] = useState<ExportSchema>("standard")
   const [pendingKind, setPendingKind] = useState<ExportKind | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -549,14 +415,14 @@ function ExportsCard() {
           <Label htmlFor="export-format">Format</Label>
           <Select
             value={format}
-            onValueChange={(value) => setFormat(value as "csv" | "xlsx")}
+            onValueChange={(value) => setFormat(value as ExportFormat)}
           >
             <SelectTrigger id="export-format">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="csv">CSV</SelectItem>
-              <SelectItem value="xlsx">Excel (XLSX)</SelectItem>
+              <SelectItem value="pdf">PDF</SelectItem>
             </SelectContent>
           </Select>
         </div>

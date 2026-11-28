@@ -765,7 +765,9 @@ describe("StudentProfilePage", () => {
         },
       } as never)
 
-      fireEvent.click(screen.getByRole("button", { name: /download \(csv\)/i }))
+      fireEvent.click(
+        screen.getAllByRole("button", { name: /download \(csv\)/i })[0]!
+      )
 
       await waitFor(() =>
         expect(
@@ -789,16 +791,16 @@ describe("StudentProfilePage", () => {
       expect(downloadCall?.[1]).toMatchObject({ responseType: "blob" })
     })
 
-    it("offers XLSX alongside CSV", async () => {
+    it("offers PDF alongside CSV in both the report and the assessments block", async () => {
       renderPage()
       await screen.findByText(/Positive notes/)
 
       expect(
-        screen.getByRole("button", { name: /download \(csv\)/i })
-      ).toBeInTheDocument()
+        screen.getAllByRole("button", { name: /download \(csv\)/i })
+      ).toHaveLength(2)
       expect(
-        screen.getByRole("button", { name: /download \(xlsx\)/i })
-      ).toBeInTheDocument()
+        screen.getAllByRole("button", { name: /download \(pdf\)/i })
+      ).toHaveLength(2)
     })
 
     it("surfaces a failed download instead of doing nothing", async () => {
@@ -806,7 +808,9 @@ describe("StudentProfilePage", () => {
       await screen.findByText(/Positive notes/)
 
       mockedGet.mockRejectedValueOnce(new Error("nope"))
-      fireEvent.click(screen.getByRole("button", { name: /download \(csv\)/i }))
+      fireEvent.click(
+        screen.getAllByRole("button", { name: /download \(csv\)/i })[0]!
+      )
 
       // The error must reach the counselor: a download button that silently
       // fails is indistinguishable from one that worked.

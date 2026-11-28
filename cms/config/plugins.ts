@@ -85,7 +85,35 @@ const s3PublicUrl = ({
 const config = ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Plugin => {
   const providerOptions = s3ProviderOptions({ env });
   const publicUrl = s3PublicUrl({ env });
+  const smtpHost = env('SMTP_HOST', '');
   return {
+    // Password-reset mail for the Strapi admin panel. Without this block
+    // Strapi logs the reset link instead of sending it, so an administrator
+    // who forgets their password cannot recover the account on a deployment.
+    // The plugin is configured only when a host exists, so a local run with
+    // no SMTP settings still boots.
+    ...(smtpHost
+      ? {
+          email: {
+            config: {
+              provider: 'nodemailer',
+              providerOptions: {
+                host: smtpHost,
+                port: env.int('SMTP_PORT', 587),
+                secure: env.bool('SMTP_SECURE', false),
+                auth: {
+                  user: env('SMTP_USERNAME', ''),
+                  pass: env('SMTP_PASSWORD', ''),
+                },
+              },
+              settings: {
+                defaultFrom: env('SMTP_FROM', 'no-reply@aegis.local'),
+                defaultReplyTo: env('SMTP_REPLY_TO', env('SMTP_FROM', 'no-reply@aegis.local')),
+              },
+            },
+          },
+        }
+      : {}),
     'users-permissions': {
       config: {
         jwtManagement: 'refresh',

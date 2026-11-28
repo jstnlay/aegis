@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/card"
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table"
 import { useDataTablePagination } from "@/components/ui/data-table-pagination"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import {
   Dialog,
   DialogContent,
@@ -38,6 +39,7 @@ import {
   useAdminUsers,
   useApproveParentInvitation,
   useCreateUser,
+  useDeleteUser,
   useRejectParentInvitation,
   useUpdateUser,
   type AdminUser,
@@ -72,6 +74,9 @@ import { ErrorNote } from "@/components/feedback/Feedback"
 /** A stable empty-array identity, so the `useMemo` below can depend on it. */
 const EMPTY_USERS: readonly AdminUser[] = []
 
+/** Page sizes offered for the account list. */
+const PAGE_SIZE_OPTIONS = [15, 30, 60] as const
+
 export function AdminUsersPage() {
   const usersQuery = useAdminUsers()
   const [roleFilter, setRoleFilter] = useState<UserRole | "all">("all")
@@ -92,7 +97,7 @@ export function AdminUsersPage() {
     [users, roleFilter, term]
   )
 
-  const { pagination, pageRows } = useDataTablePagination(
+  const { pagination, pageRows, setPageSize } = useDataTablePagination(
     filtered,
     15,
     `users:${roleFilter}:${term}`
@@ -147,7 +152,12 @@ export function AdminUsersPage() {
     {
       key: "actions",
       header: <span className="sr-only">Access</span>,
-      cell: (user) => <EditUserDialog user={user} />,
+      cell: (user) => (
+        <div className="flex flex-wrap items-center gap-1">
+          <EditUserDialog user={user} />
+          <DeleteUserButton user={user} />
+        </div>
+      ),
     },
   ]
 
@@ -232,6 +242,8 @@ export function AdminUsersPage() {
                 : "No user accounts exist yet."
             }
             pagination={pagination}
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            onPageSizeChange={setPageSize}
           />
         </CardContent>
       </Card>
@@ -714,6 +726,57 @@ function EditUserDialog({ user }: { user: AdminUser }) {
         </form>
       </DialogContent>
     </Dialog>
+  )
+}
+
+/**
+ * Delete an account, next to its "Edit access" action.
+ *
+ * The administrator's own row offers no delete control, matching the server
+ * refusal. The confirm dialog is the deletion gate; the server still refuses
+ * an account with academic history (answered as a message, since the row
+ * cannot be removed without orphaning records).
+ */
+function DeleteUserButton({ user }: { user: AdminUser }) {
+  const { user: me } = useAuth()
+  const remove = useDeleteUser()
+  const [open, setOpen] = useState(false)
+
+  if (me?.id === user.id) return null
+
+  const displayName =
+    [user.first_name, user.last_name].filter(Boolean).join(" ") || user.email
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className="text-destructive hover:text-destructive"
+        onClick={() => {
+          remove.reset()
+          setOpen(true)
+        }}
+      >
+        Delete
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) setOpen(false)
+        }}
+        title="Delete this account?"
+        description={`${displayName}'s account will be removed permanently. An account with academic records cannot be deleted — deactivate it instead.`}
+        pending={remove.isPending}
+        onConfirm={() =>
+          remove.mutate(user.id, { onSuccess: () => setOpen(false) })
+        }
+      />
+      {remove.isError ? (
+        <ErrorNote message={normalizeApiError(remove.error).message} />
+      ) : null}
+    </>
   )
 }
 

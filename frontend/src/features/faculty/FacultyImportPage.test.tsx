@@ -148,12 +148,10 @@ describe("FacultyImportPage exports", () => {
 
   it("honours the selected format", async () => {
     mockedGet.mockResolvedValue({
-      data: new Blob(["PK"], {
-        type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-      }),
+      data: new Blob(["%PDF"], { type: "application/pdf" }),
       headers: {
         "content-disposition":
-          "attachment; filename*=UTF-8''aegis_attendance_export.xlsx",
+          "attachment; filename*=UTF-8''aegis_attendance_export.pdf",
       },
     })
     renderPage()
@@ -161,18 +159,18 @@ describe("FacultyImportPage exports", () => {
     fireEvent.keyDown(screen.getByRole("combobox", { name: /format/i }), {
       key: "ArrowDown",
     })
-    fireEvent.click(await screen.findByRole("option", { name: /excel/i }))
+    fireEvent.click(await screen.findByRole("option", { name: /pdf/i }))
 
     fireEvent.click(
       within(itemContaining("Attendance report")).getByRole("button", {
-        name: /download xlsx/i,
+        name: /download pdf/i,
       })
     )
 
     await waitFor(() =>
       expect(mockedGet).toHaveBeenCalledWith(
         "/data-import/exports/attendance/",
-        { params: { file_format: "xlsx" }, responseType: "blob" }
+        { params: { file_format: "pdf" }, responseType: "blob" }
       )
     )
   })
@@ -206,7 +204,7 @@ describe("FacultyImportPage exports", () => {
 })
 
 describe("FacultyImportPage upload", () => {
-  it("posts the named worksheet with the file", async () => {
+  it("posts the file to the auto-detecting job endpoint", async () => {
     mockedPost.mockResolvedValue({
       data: { id: "job-1", status: "completed" },
     })
@@ -218,35 +216,16 @@ describe("FacultyImportPage upload", () => {
     fireEvent.change(screen.getByLabelText(/^file$/i), {
       target: { files: [file] },
     })
-    fireEvent.change(screen.getByLabelText(/sheet/i), {
-      target: { value: "Valid Attendance" },
-    })
     fireEvent.click(screen.getByRole("button", { name: /upload and import/i }))
 
     await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1))
     const call = mockedPost.mock.calls[0]!
-    expect(call[0]).toBe("/academics/grades/batch-import/")
+    expect(call[0]).toBe("/data-import/jobs/")
     const body = call[1] as FormData
-    expect(body.get("sheet")).toBe("Valid Attendance")
     expect(body.get("file")).toBe(file)
-  })
-
-  it("omits a blank worksheet so single-sheet workbooks stay unchanged", async () => {
-    mockedPost.mockResolvedValue({
-      data: { id: "job-2", status: "completed" },
-    })
-    renderPage()
-
-    fireEvent.change(screen.getByLabelText(/^file$/i), {
-      target: { files: [new File(["PK"], "grades.xlsx")] },
-    })
-    fireEvent.change(screen.getByLabelText(/sheet/i), {
-      target: { value: "   " },
-    })
-    fireEvent.click(screen.getByRole("button", { name: /upload and import/i }))
-
-    await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1))
-    const body = mockedPost.mock.calls[0]![1] as FormData
+    // The type is detected from the header row, so the client sends no
+    // import_type and no worksheet name.
+    expect(body.get("import_type")).toBeNull()
     expect(body.get("sheet")).toBeNull()
   })
 })

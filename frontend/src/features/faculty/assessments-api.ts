@@ -290,8 +290,8 @@ export function useCreateFacultyAssessment() {
 /**
  * `POST /assessments/assessment-questions/`
  *
- * `perform_create` rejects a question on a published assessment, so the page
- * only offers this for a draft.
+ * `perform_create` rejects a question on a published assessment, so adding is
+ * only offered for a draft.
  */
 export function useCreateFacultyAssessmentQuestion() {
   const queryClient = useQueryClient()
@@ -299,6 +299,38 @@ export function useCreateFacultyAssessmentQuestion() {
     mutationFn: async (payload) => {
       const { data } = await apiClient.post(
         "/assessments/assessment-questions/",
+        payload
+      )
+      return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: keys.assessmentQuestions,
+      })
+    },
+  })
+}
+
+/** `PATCH /assessments/assessment-questions/{id}/` */
+export interface UpdateFacultyQuestionPayload extends CreateFacultyQuestionPayload {
+  id: string
+}
+
+/**
+ * Correct an existing question.
+ *
+ * Editing stays available after deployment, so a typo found once students can
+ * see the assessment is still fixable. Adding and deleting questions remain
+ * blocked on a published assessment, because either changes what an
+ * already-started attempt contains. The whole payload is sent (including
+ * `assessment` and `order`) so the unique-together validator sees every field.
+ */
+export function useUpdateFacultyAssessmentQuestion() {
+  const queryClient = useQueryClient()
+  return useMutation<unknown, Error, UpdateFacultyQuestionPayload>({
+    mutationFn: async ({ id, ...payload }) => {
+      const { data } = await apiClient.patch(
+        `/assessments/assessment-questions/${id}/`,
         payload
       )
       return data

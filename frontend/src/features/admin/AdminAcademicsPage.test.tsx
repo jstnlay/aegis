@@ -42,18 +42,64 @@ const RESOURCE_BY_SEGMENT: Record<string, unknown[]> = {
     { id: "gl-1", name: "Grade 8", level_number: 8 },
     { id: "gl-2", name: "Grade 9", level_number: 9 },
   ],
-  sections: [{ id: "sec-1", name: "Bonifacio", grade_level_name: "Grade 8" }],
+  sections: [
+    {
+      id: "sec-1",
+      name: "Bonifacio",
+      grade_level: "gl-1",
+      grade_level_name: "Grade 8",
+    },
+    {
+      id: "sec-2",
+      name: "Rizal",
+      grade_level: "gl-2",
+      grade_level_name: "Grade 9",
+    },
+  ],
   subjects: [
     {
       id: "sub-1",
       name: "Mathematics",
       code: "MATH-8",
+      grade_level: "gl-1",
       grade_level_name: "Grade 8",
+    },
+    {
+      id: "sub-2",
+      name: "Science",
+      code: "SCI-9",
+      grade_level: "gl-2",
+      grade_level_name: "Grade 9",
     },
   ],
   "subject-assignments": [],
   "grading-periods": [],
-  enrollments: [],
+  enrollments: [
+    {
+      id: "enr-1",
+      student: "stu-1",
+      student_name: "Alice Cruz",
+      student_id: "STU-1",
+      section: "sec-1",
+      section_name: "Bonifacio",
+      academic_year: "ay-1",
+      academic_year_name: "SY 2026-2027",
+      date_enrolled: "2026-06-01",
+      is_active: true,
+    },
+    {
+      id: "enr-2",
+      student: "stu-2",
+      student_name: "Bob Santos",
+      student_id: "STU-2",
+      section: "sec-2",
+      section_name: "Rizal",
+      academic_year: "ay-1",
+      academic_year_name: "SY 2026-2027",
+      date_enrolled: "2026-06-01",
+      is_active: false,
+    },
+  ],
 }
 
 function renderPage() {
@@ -158,7 +204,7 @@ describe("AdminAcademicsPage create forms", () => {
     await waitFor(() => expect(submit).toBeDisabled())
 
     await chooseOption(
-      screen.getByRole("combobox", { name: /grade level/i }),
+      screen.getByRole("combobox", { name: /^grade level$/i }),
       "Grade 8"
     )
     await chooseOption(
@@ -235,7 +281,7 @@ describe("AdminAcademicsPage create forms", () => {
       "Bonifacio"
     )
     await chooseOption(
-      screen.getByRole("combobox", { name: /academic year/i }),
+      screen.getByRole("combobox", { name: /^academic year$/i }),
       "SY 2026-2027"
     )
     // Faculty is still unset, so the required foreign key keeps it blocked.
@@ -254,6 +300,55 @@ describe("AdminAcademicsPage create forms", () => {
       academic_year: "ay-1",
       faculty: "fp-1",
     })
+  })
+})
+
+describe("AdminAcademicsPage table filters", () => {
+  it("narrows sections to one grade level", async () => {
+    await openTab(/^Sections$/i)
+
+    expect(await screen.findByText("Bonifacio")).toBeInTheDocument()
+    expect(screen.getByText("Rizal")).toBeInTheDocument()
+
+    await chooseOption(
+      screen.getByRole("combobox", { name: /filter by grade level/i }),
+      "Grade 9"
+    )
+
+    expect(screen.queryByText("Bonifacio")).not.toBeInTheDocument()
+    expect(screen.getByText("Rizal")).toBeInTheDocument()
+  })
+
+  it("searches subjects by name or code", async () => {
+    await openTab(/^Subjects$/i)
+
+    expect(await screen.findByText("Mathematics")).toBeInTheDocument()
+    expect(screen.getByText("Science")).toBeInTheDocument()
+
+    fireChange(screen.getByLabelText(/^Search$/), "SCI-9")
+
+    expect(screen.queryByText("Mathematics")).not.toBeInTheDocument()
+    expect(screen.getByText("Science")).toBeInTheDocument()
+  })
+
+  it("filters enrollments by status and student search, and says when none match", async () => {
+    await openTab(/Enrollments/i)
+
+    expect(await screen.findByText("Alice Cruz")).toBeInTheDocument()
+    expect(screen.getByText("Bob Santos")).toBeInTheDocument()
+
+    await chooseOption(
+      screen.getByRole("combobox", { name: /filter by status/i }),
+      "Inactive"
+    )
+    expect(screen.queryByText("Alice Cruz")).not.toBeInTheDocument()
+    expect(screen.getByText("Bob Santos")).toBeInTheDocument()
+
+    fireChange(screen.getByLabelText(/^Search$/), "alice")
+
+    expect(
+      await screen.findByText("No enrollments match the current filters.")
+    ).toBeInTheDocument()
   })
 })
 

@@ -164,9 +164,9 @@ class FacultyProfileListView(generics.ListAPIView):
         )
 
 
-class UserDetailView(generics.RetrieveUpdateAPIView):
+class UserDetailView(generics.RetrieveUpdateDestroyAPIView):
     """
-    GET/PATCH /api/v1/accounts/users/{id}/ — administrator only.
+    GET/PATCH/DELETE /api/v1/accounts/users/{id}/ — administrator only.
 
     PH11 (TC-ADM-10, FR-036, NFR-011): role-based access is assignable
     from the API instead of only through the Django admin site, which is
@@ -182,19 +182,62 @@ class UserDetailView(generics.RetrieveUpdateAPIView):
 
     Every change writes one audit event carrying the acting administrator,
     the target account and a ``role``/``is_active`` diff. Nothing else about
-    an account is writable here: only GET and PATCH are routed (PUT would
-    otherwise reach the read-oriented ``UserSerializer``), and profile fields
-    stay with the account's own ``/accounts/me/`` serializer (SEC-001).
+    an account is writable here: only GET, PATCH and DELETE are routed (PUT is
+    excluded, since it would otherwise reach the read-oriented
+    ``UserSerializer``), and profile fields stay with the account's own
+    ``/accounts/me/`` serializer (SEC-001).
+
+    DELETE is the last resort the confirmation dialog offers, and it is
+    refused for the acting administrator's own row and for any account with
+    protected academic history — see ``destroy``.
     """
 
     queryset = User.objects.all()
     permission_classes = [IsAdminUser]
-    http_method_names = ["get", "patch", "head", "options"]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
 
     def get_serializer_class(self):
         if self.request.method == "PATCH":
             return AdminUserUpdateSerializer
         return UserSerializer
+
+    def destroy(self, request, *args, **kwargs):
+        """
+        DELETE /api/v1/accounts/users/{id}/ — remove an account.
+
+        Refused for the acting administrator's own row (self-lockout has no
+        recovery) and for any account still referenced by academic history:
+        a student's grades protect their profile, so the delete is refused
+        with a 409 that points at deactivation. Nothing is half-removed —
+        ``delete`` runs in a transaction and a protected reference rolls it
+        back.
+        """
+        from django.db import transaction
+        from django.db.models import ProtectedError
+
+        target = self.get_object()
+        if target.pk == request.user.pk:
+            return Response(
+                {"detail": "You cannot delete your own account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with transaction.atomic():
+                record_audit(action="delete", instance=target, user=request.user)
+                target.delete()
+        except ProtectedError:
+            return Response(
+                {
+                    "detail": (
+                        "This account has records that must be kept. "
+                        "Deactivate it instead of deleting it."
+                    )
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     def patch(self, request, *args, **kwargs):
         target = self.get_object()

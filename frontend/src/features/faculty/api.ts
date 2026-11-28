@@ -153,18 +153,17 @@ export function useFacultyImportJob() {
   return useMutation<
     FacultyImportJob,
     Error,
-    { file: File; importType: FacultyImportType; sheet?: string }
+    { file: File; sheet?: string }
   >({
-    mutationFn: async ({ file, importType, sheet }) => {
-      const target = FACULTY_IMPORT_TYPES.find((t) => t.type === importType)
-      if (!target) {
-        throw new Error(`Unsupported import type: ${importType}`)
-      }
+    mutationFn: async ({ file, sheet }) => {
+      // The generic job endpoint detects grades vs attendance from the
+      // header row, which is why the page no longer asks for a type. Faculty
+      // authority is enforced server-side after detection.
       const body = new FormData()
       body.append("file", file)
       if (sheet?.trim()) body.append("sheet", sheet.trim())
       const { data } = await apiClient.post<FacultyImportJob>(
-        target.path,
+        "/data-import/jobs/",
         body,
         { headers: { "Content-Type": "multipart/form-data" } }
       )

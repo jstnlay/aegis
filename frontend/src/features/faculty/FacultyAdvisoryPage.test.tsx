@@ -281,6 +281,47 @@ describe("FacultyAdvisoryPage roster", () => {
     ).toBeInTheDocument()
   })
 
+  it("narrows the roster by year level", async () => {
+    const twoStudents = [
+      {
+        ...roster[0],
+        grade_level_name: "Grade 7",
+      },
+      {
+        ...roster[0],
+        id: "en-3",
+        student: "sp-3",
+        student_name: "Ben Diaz",
+        student_id: "S-1003",
+        section: "sec-b",
+        section_name: "Newton",
+        grade_level_name: "Grade 8",
+      },
+    ]
+    mockedFetchAllPages.mockImplementation(async (url: string) => {
+      if (url === "/academics/enrollments/") {
+        return { count: twoStudents.length, results: twoStudents }
+      }
+      return { count: 0, results: [] }
+    })
+
+    renderPage()
+
+    // One "Manage profile" control per roster row.
+    expect(
+      await screen.findAllByRole("button", { name: /manage profile/i })
+    ).toHaveLength(2)
+
+    fireEvent.click(screen.getByLabelText("Year level"))
+    fireEvent.click(await screen.findByRole("option", { name: "Grade 8" }))
+
+    await waitFor(() =>
+      expect(
+        screen.getAllByRole("button", { name: /manage profile/i })
+      ).toHaveLength(1)
+    )
+  })
+
   it("shows an empty state rather than a silent blank list", async () => {
     mockedFetchAllPages.mockResolvedValue({ count: 0, results: [] })
     renderPage()

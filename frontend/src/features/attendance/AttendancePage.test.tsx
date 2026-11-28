@@ -504,6 +504,39 @@ describe("AttendancePage (faculty)", () => {
     expect(screen.getByText("Learner 15")).toBeInTheDocument()
   })
 
+  it("filters the records table by section", async () => {
+    routePagedRequests({
+      sections: [section(), section({ id: "sec-2", name: "Newton" })],
+      records: [
+        record({
+          id: "ar-1",
+          student_name: "Ana Cruz",
+          section: "sec-1",
+          section_name: "Einstein",
+        }),
+        record({
+          id: "ar-2",
+          student_name: "Ben Diaz",
+          section: "sec-2",
+          section_name: "Newton",
+        }),
+      ],
+    })
+
+    renderPage()
+
+    expect(await screen.findByText("Ana Cruz")).toBeInTheDocument()
+    expect(screen.getByText("Ben Diaz")).toBeInTheDocument()
+
+    fireEvent.click(screen.getByLabelText("Filter by section"))
+    fireEvent.click(await screen.findByRole("option", { name: "Newton" }))
+
+    await waitFor(() =>
+      expect(screen.queryByText("Ana Cruz")).not.toBeInTheDocument()
+    )
+    expect(screen.getByText("Ben Diaz")).toBeInTheDocument()
+  })
+
   it("has no Actions column at all", async () => {
     routePagedRequests({ records: [record()] })
 

@@ -22,6 +22,8 @@ declare module "axios" {
   export interface InternalAxiosRequestConfig {
     /** Internal retry marker for the silent-refresh flow. */
     _retry?: boolean
+    /** Internal retry marker for a cold-start gateway/network failure. */
+    _coldStartRetry?: number
   }
 }
 
@@ -48,9 +50,22 @@ function authHeader(): Record<string, string> {
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 20_000,
+  timeout: 30_000,
   headers: { "Content-Type": "application/json" },
 })
+
+/** Two retries cover a free-tier cold start without hiding a real outage. */
+const COLD_START_RETRIES = 2
+
+function isColdStartFailure(error: AxiosError): boolean {
+  if (error.code === "ERR_CANCELED") return false
+  if (!error.response) return true
+  return [502, 503, 504].includes(error.response.status)
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
 
 apiClient.interceptors.request.use((config) => {
   config.url = rewriteProxiedApiUrl(
@@ -135,6 +150,26 @@ apiClient.interceptors.response.use(
     const original = error.config as
       (InternalAxiosRequestConfig & { _retry?: boolean }) | undefined
     if (!original) return Promise.reject(normalizeApiError(error))
+
+    // A sleeping Render instance answers with a gateway error, or with
+    // nothing at all, before the app ever sees the request. Retrying a read
+    // (and the login POST, which changes nothing but an audit row) turns the
+    // first visit after a quiet night into a slow success instead of the
+    // "Unable to reach the server" dead end the QA log recorded.
+    const method = original.method?.toLowerCase()
+    const mayRetry =
+      method === "get" ||
+      method === "head" ||
+      (method === "post" && isPublicPath(original.url))
+    if (
+      mayRetry &&
+      isColdStartFailure(error) &&
+      (original._coldStartRetry ?? 0) < COLD_START_RETRIES
+    ) {
+      original._coldStartRetry = (original._coldStartRetry ?? 0) + 1
+      await wait(original._coldStartRetry === 1 ? 1_500 : 4_000)
+      return apiClient(original)
+    }
 
     const status = error.response?.status
     const normalized = normalizeApiError(error)

@@ -122,6 +122,18 @@ export function RecommendationsCard({
           </div>
         )}
 
+        {/*
+          The record request already left the page looking identical: the list
+          is the result, and a re-fetch usually returns it unchanged. Without a
+          visible acknowledgement the QA log read the buttons as "not
+          functioning". This states what was just recorded.
+        */}
+        {record.isSuccess && record.variables ? (
+          <p role="status" className="mt-2 text-xs text-muted-foreground">
+            Recorded: {INTERACTION_TYPE_LABELS[record.variables.interactionType]}.
+          </p>
+        ) : null}
+
         {record.isError ? (
           <p className="mt-2 text-xs text-destructive">
             {normalizeApiError(record.error).message}

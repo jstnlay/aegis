@@ -135,6 +135,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const currentUser = await fetchCurrentUser()
         if (cancelled) return
         setUser(currentUser)
+        /*
+         * Recorded here as well as in the `user` effect: a tab that has just
+         * become signed in must recognise a takeover immediately, and the
+         * effect only runs after this commit. Without this the storage listener
+         * can see no identity and ignore the replacement.
+         */
+        signedInAccountRef.current = currentUser.id
         setMustChangePassword(false)
         setStatus("authenticated")
       } catch (error) {
@@ -259,6 +266,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const currentUser = await fetchCurrentUser()
         setUser(currentUser)
+        // Same reason as the bootstrap path above: identity for the cross-tab
+        // listener must be current before this function returns.
+        signedInAccountRef.current = currentUser.id
         setMustChangePassword(false)
         setStatus("authenticated")
       } catch (error) {

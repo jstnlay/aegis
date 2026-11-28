@@ -26,7 +26,6 @@ import {
   useFacultyImportJob,
   useFacultyImportJobs,
   type FacultyImportJob,
-  type FacultyImportType,
 } from "@/features/faculty/api"
 import { useProfileReferenceData } from "@/features/faculty/advisory-api"
 import { normalizeApiError } from "@/lib/error"
@@ -74,8 +73,6 @@ const STATUS_VARIANT: Record<
 
 export function FacultyImportPage() {
   const [file, setFile] = useState<File | null>(null)
-  const [importType, setImportType] = useState<FacultyImportType>("grades")
-  const [sheet, setSheet] = useState("")
 
   return (
     <div className="faculty-page space-y-6">
@@ -92,14 +89,7 @@ export function FacultyImportPage() {
         </p>
       </div>
 
-      <UploadCard
-        file={file}
-        importType={importType}
-        sheet={sheet}
-        onFileChange={setFile}
-        onImportTypeChange={setImportType}
-        onSheetChange={setSheet}
-      />
+      <UploadCard file={file} onFileChange={setFile} />
       <HistoryCard />
       <ExportsCard />
     </div>
@@ -108,18 +98,10 @@ export function FacultyImportPage() {
 
 function UploadCard({
   file,
-  importType,
-  sheet,
   onFileChange,
-  onImportTypeChange,
-  onSheetChange,
 }: {
   file: File | null
-  importType: FacultyImportType
-  sheet: string
   onFileChange: (file: File | null) => void
-  onImportTypeChange: (value: FacultyImportType) => void
-  onSheetChange: (value: string) => void
 }) {
   const createJob = useFacultyImportJob()
 
@@ -133,79 +115,42 @@ function UploadCard({
           <span>Upload a file</span>
         </CardTitle>
         <CardDescription>
-          CSV or XLSX. The server detects the real type from the file&apos;s
-          contents rather than its extension. A small file finishes before you
-          get the response; a large one keeps running in the background and the
-          history below refreshes itself until it is done.
+          CSV or XLSX. The server reads the header row to choose the import
+          type, and detects the real file type from the file&apos;s contents
+          rather than its extension. A small file finishes before you get the
+          response; a large one keeps running in the background and the history
+          below refreshes itself until it is done.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <form
-          className="space-y-3"
+          className="flex flex-col gap-3 sm:flex-row sm:items-end"
           onSubmit={(event) => {
             event.preventDefault()
             if (!file) return
-            createJob.mutate({ file, importType, sheet })
+            createJob.mutate({ file })
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="faculty-import-type">Import type</Label>
-              <Select
-                value={importType}
-                onValueChange={(value) =>
-                  onImportTypeChange(value as FacultyImportType)
-                }
-              >
-                <SelectTrigger id="faculty-import-type">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {FACULTY_IMPORT_TYPES.map((option) => (
-                    <SelectItem key={option.type} value={option.type}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="faculty-import-file">File</Label>
-              <Input
-                id="faculty-import-file"
-                type="file"
-                accept=".csv,.xlsx"
-                onChange={(event) =>
-                  onFileChange(event.target.files?.[0] ?? null)
-                }
-              />
-            </div>
-
-            {/* XLSX only. Name the sheet when the workbook carries more than
-                one — the server never guesses which sheet holds the data. */}
-            <div className="space-y-1.5">
-              <Label htmlFor="faculty-import-sheet">Sheet (XLSX only)</Label>
-              <Input
-                id="faculty-import-sheet"
-                placeholder="e.g. Attendance"
-                value={sheet}
-                onChange={(event) => onSheetChange(event.target.value)}
-              />
-              <p className="text-xs text-muted-foreground">
-                Optional. Leave blank when the workbook has one sheet.
-              </p>
-            </div>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Label htmlFor="faculty-import-file">File</Label>
+            <Input
+              id="faculty-import-file"
+              type="file"
+              accept=".csv,.xlsx"
+              onChange={(event) =>
+                onFileChange(event.target.files?.[0] ?? null)
+              }
+            />
           </div>
-
-          {createJob.isError ? (
-            <ErrorNote message={normalizeApiError(createJob.error).message} />
-          ) : null}
 
           <Button type="submit" disabled={!file || createJob.isPending}>
             {createJob.isPending ? "Processing…" : "Upload and import"}
           </Button>
         </form>
+
+        {createJob.isError ? (
+          <ErrorNote message={normalizeApiError(createJob.error).message} />
+        ) : null}
       </CardContent>
     </Card>
   )
@@ -393,7 +338,7 @@ function ExportsCard() {
           <span>Exports</span>
         </CardTitle>
         <CardDescription>
-          Download your own grades or attendance as a CSV or XLSX file. If
+          Download your own grades or attendance as a CSV or PDF file. If
           nothing is on record yet, the server answers with a message instead of
           an empty file.
         </CardDescription>
@@ -410,7 +355,7 @@ function ExportsCard() {
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="csv">CSV</SelectItem>
-              <SelectItem value="xlsx">Excel (XLSX)</SelectItem>
+              <SelectItem value="pdf">PDF</SelectItem>
             </SelectContent>
           </Select>
         </div>

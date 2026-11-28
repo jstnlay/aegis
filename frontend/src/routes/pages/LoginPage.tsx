@@ -5,7 +5,6 @@ import {
   Eye,
   EyeOff,
   Loader2,
-  Mail,
   LockKeyhole,
 } from "lucide-react"
 import { useForm } from "react-hook-form"
@@ -50,6 +49,46 @@ const loginSchema = z.object({
 })
 
 type LoginFormValues = z.infer<typeof loginSchema>
+
+/**
+ * The Gmail "M" mark, shown beside the email field.
+ *
+ * The school accounts are Google Workspace (Gmail) addresses, so the sign-in
+ * form names that provider rather than showing a generic envelope. The mark
+ * is decorative and carries no accessible name; the "Email" label already
+ * describes the field.
+ */
+function GmailMark({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 48 48"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        fill="#4caf50"
+        d="M45 16.2l-5 2.75-5 4.75V40h7a3 3 0 0 0 3-3V16.2z"
+      />
+      <path
+        fill="#1e88e5"
+        d="M3 16.2l3.614 1.71L13 23.7V40H6a3 3 0 0 1-3-3V16.2z"
+      />
+      <polygon
+        fill="#e53935"
+        points="35,11.2 24,19.45 13,11.2 12,17 13,23.7 24,31.95 35,23.7 36,17"
+      />
+      <path
+        fill="#c62828"
+        d="M3 12.298V16.2l10 7.5V11.2L9.876 8.859A4.298 4.298 0 0 0 3 12.298z"
+      />
+      <path
+        fill="#fbc02d"
+        d="M45 12.298V16.2l-10 7.5V11.2l3.124-2.341A4.298 4.298 0 0 1 45 12.298z"
+      />
+    </svg>
+  )
+}
 
 export function LoginPage() {
   const navigate = useNavigate()
@@ -247,10 +286,7 @@ export function LoginPage() {
                     <FormItem>
                       <FormLabel>Email</FormLabel>
                       <div className="school-login-field">
-                        <Mail
-                          className="school-login-field-icon"
-                          aria-hidden="true"
-                        />
+                        <GmailMark className="school-login-field-icon" />
                         <FormControl>
                           <Input
                             {...field}

@@ -83,6 +83,7 @@ const alerts: RiskAlert[] = [
     id: "ra-1",
     student: "sp-1",
     student_name: "Ana Reyes",
+    section_name: null,
     risk_level: "high",
     risk_factors: [],
     source: "manual",

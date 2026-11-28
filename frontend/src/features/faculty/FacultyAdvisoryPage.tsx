@@ -154,20 +154,52 @@ function RosterCard({
 }) {
   const rosterQuery = useAdvisoryEnrollments()
   const [search, setSearch] = useState("")
+  const [gradeFilter, setGradeFilter] = useState("")
+  const [sectionFilter, setSectionFilter] = useState("")
   const [adding, setAdding] = useState(false)
   const [created, setCreated] = useState<string | null>(null)
 
+  const roster = useMemo(() => rosterQuery.data ?? [], [rosterQuery.data])
+
+  // The year-level options are the ones the roster actually spans, so the
+  // filter never offers a level that would return nothing.
+  const gradeOptions = useMemo(
+    () =>
+      [
+        ...new Set(roster.map((entry) => entry.grade_level_name).filter(Boolean)),
+      ].sort((a, b) => a.localeCompare(b)),
+    [roster]
+  )
+
+  // Section options follow the chosen year level, the same way the roster
+  // itself narrows: picking a year level must not leave a section from another
+  // one selectable.
+  const sectionOptions = useMemo(() => {
+    const seen = new Map<string, string>()
+    for (const entry of roster) {
+      if (gradeFilter && entry.grade_level_name !== gradeFilter) continue
+      if (!seen.has(entry.section)) seen.set(entry.section, entry.section_name)
+    }
+    return [...seen.entries()]
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }, [roster, gradeFilter])
+
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase()
-    const all = rosterQuery.data ?? []
-    if (!q) return all
-    return all.filter(
-      (entry) =>
+    return roster.filter((entry) => {
+      if (gradeFilter && entry.grade_level_name !== gradeFilter) return false
+      if (sectionFilter && entry.section !== sectionFilter) return false
+      if (!q) return true
+      return (
         entry.student_name.toLowerCase().includes(q) ||
         entry.student_id.toLowerCase().includes(q) ||
         entry.section_name.toLowerCase().includes(q)
-    )
-  }, [rosterQuery.data, search])
+      )
+    })
+  }, [roster, search, gradeFilter, sectionFilter])
+
+  const isFiltered = Boolean(search.trim() || gradeFilter || sectionFilter)
 
   const columns: readonly DataTableColumn<Enrollment>[] = [
     {
@@ -254,15 +286,63 @@ function RosterCard({
             to set their password.
           </p>
         ) : null}
-        <div className="mb-3 space-y-1.5">
-          <Label htmlFor="advisory-roster-search">Search students</Label>
-          <Input
-            id="advisory-roster-search"
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Name, ID or section"
-          />
+        <div className="mb-3 grid gap-3 sm:grid-cols-3">
+          <div className="space-y-1.5">
+            <Label htmlFor="advisory-roster-search">Search students</Label>
+            <Input
+              id="advisory-roster-search"
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Name, ID or section"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="advisory-roster-grade">Year level</Label>
+            <Select
+              value={gradeFilter || "all"}
+              onValueChange={(value) => {
+                setGradeFilter(value === "all" ? "" : value)
+                // The previous section may belong to another year level.
+                setSectionFilter("")
+              }}
+            >
+              <SelectTrigger id="advisory-roster-grade">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All year levels</SelectItem>
+                {gradeOptions.map((name) => (
+                  <SelectItem key={name} value={name}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="space-y-1.5">
+            <Label htmlFor="advisory-roster-section">Section</Label>
+            <Select
+              value={sectionFilter || "all"}
+              onValueChange={(value) =>
+                setSectionFilter(value === "all" ? "" : value)
+              }
+            >
+              <SelectTrigger id="advisory-roster-section">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All sections</SelectItem>
+                {sectionOptions.map((option) => (
+                  <SelectItem key={option.id} value={option.id}>
+                    {option.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
         <div className="max-h-[28rem] overflow-y-auto">
           <DataTable
@@ -278,8 +358,8 @@ function RosterCard({
             }
             loadingLabel="Loading your class list"
             emptyMessage={
-              search.trim()
-                ? "No students match the current search."
+              isFiltered
+                ? "No students match the current filters."
                 : "No students are enrolled in your sections yet."
             }
           />
@@ -494,9 +574,9 @@ function ClassSummaryCard() {
             variant="outline"
             size="sm"
             disabled={downloading !== null}
-            onClick={() => void download("xlsx")}
+            onClick={() => void download("pdf")}
           >
-            {downloading === "xlsx" ? "Preparing…" : "Download summary (Excel)"}
+            {downloading === "pdf" ? "Preparing…" : "Download summary (PDF)"}
           </Button>
         </div>
       </CardContent>

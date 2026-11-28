@@ -20,6 +20,8 @@ class NotificationType(models.TextChoices):
     ANNOUNCEMENT_PUBLISHED = "ANNOUNCEMENT_PUBLISHED", "Announcement Published"
     CONSULTATION_SCHEDULED = "CONSULTATION_SCHEDULED", "Consultation Scheduled"
     MAINTENANCE_NOTICE = "MAINTENANCE_NOTICE", "Scheduled Maintenance"
+    ADVISER_ASSIGNED = "ADVISER_ASSIGNED", "Adviser Assigned"
+    PARENT_LINKED = "PARENT_LINKED", "Parent Linked"
 
 
 class Notification(TimestampedModel):

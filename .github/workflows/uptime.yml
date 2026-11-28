@@ -34,8 +34,21 @@ jobs:
 
     env:
       READY_URL: https://aegis-0pav.onrender.com/api/v1/ready/
+      STRAPI_HEALTH_URL: https://aegis-cms.onrender.com/_health
 
     steps:
+      - name: Wake the CMS
+        # The Django readiness probe does not touch Strapi, so without this
+        # the CMS still sleeps and the first CMS-backed request pays the cold
+        # start. `_health` is Strapi's own liveness endpoint; a failure here
+        # is reported but does not fail the API uptime check.
+        continue-on-error: true
+        run: |
+          curl --silent --show-error --fail \
+            --max-time 120 \
+            --retry 2 --retry-all-errors --retry-delay 10 \
+            "$STRAPI_HEALTH_URL"
+
       - name: Probe the deployment
         run: |
           set -euo pipefail

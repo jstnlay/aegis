@@ -203,6 +203,8 @@ export interface RiskAlert {
   id: string
   student: string
   student_name: string
+  /** Section name from the student's profile; null when unassigned. */
+  section_name: string | null
   risk_level: RiskLevel
   risk_factors: RiskFactor[]
   source: RiskAlertSource
@@ -614,6 +616,23 @@ export interface GuidanceReport {
     source: RiskAlertSource
     generated_at: string
   }>
+  /**
+   * Wellness and behavioral results both live here. The report carries either
+   * type, so one download serves both instead of a per-type export existing
+   * for only one of them.
+   */
+  assessment_results: Array<{
+    id: string
+    assessment: string
+    assessment_title: string
+    assessment_type: GuidanceAssessmentType
+    status: "in_progress" | "completed"
+    score: number | null
+    total_possible: number | null
+    percentage: number | null
+    started_at: string
+    completed_at: string | null
+  }>
 }
 
 /* -------------------------------------------------------------------------- */
@@ -769,6 +788,8 @@ export interface RiskAlertFilters {
   status?: RiskAlertStatus | "all"
   riskLevel?: RiskLevel | "all"
   studentId?: string | null
+  /** Exact section name; null/undefined/"" means every section. */
+  sectionName?: string | null
   search?: string
 }
 
@@ -798,9 +819,16 @@ export function filterRiskAlerts(
     )
       return false
     if (filters.studentId && alert.student !== filters.studentId) return false
+    if (
+      filters.sectionName &&
+      filters.sectionName !== "all" &&
+      (alert.section_name ?? "") !== filters.sectionName
+    )
+      return false
     if (needle) {
       const haystack = [
         alert.student_name,
+        alert.section_name ?? "",
         alert.assigned_counselor_name ?? "",
         ...alert.risk_factors.map(riskFactorSearchText),
       ]
@@ -875,6 +903,24 @@ export function useCreateRiskAlert() {
         payload
       )
       return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: GUIDANCE_KEY })
+    },
+  })
+}
+
+/**
+ * `DELETE /guidance/risk-alerts/{id}/`
+ *
+ * The viewset allows `destroy` for guidance; the row disappears from every
+ * guidance list through the shared prefix invalidation.
+ */
+export function useDeleteRiskAlert() {
+  const queryClient = useQueryClient()
+  return useMutation<void, Error, string>({
+    mutationFn: async (id) => {
+      await apiClient.delete(`/guidance/risk-alerts/${id}/`)
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: GUIDANCE_KEY })

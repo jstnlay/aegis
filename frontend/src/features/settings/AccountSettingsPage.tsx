@@ -109,6 +109,9 @@ function ProfilePhotoCard({ user }: { user: CurrentUser }) {
     previewRef.current = next ? URL.createObjectURL(next) : null
     setPreview(previewRef.current)
     setFile(next)
+    // A previous photo that failed to load must not keep the initials hidden
+    // once a new one is chosen.
+    setImageFailed(false)
   }
 
   useEffect(
@@ -120,6 +123,7 @@ function ProfilePhotoCard({ user }: { user: CurrentUser }) {
 
   const name = `${user.first_name} ${user.last_name}`.trim()
   const image = preview ?? profilePhotoSrc(user.profile_photo)
+  const [imageFailed, setImageFailed] = useState(false)
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -147,11 +151,18 @@ function ProfilePhotoCard({ user }: { user: CurrentUser }) {
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="flex flex-wrap items-center gap-4">
             <span className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-full border border-border bg-muted text-lg font-semibold text-muted-foreground">
-              {image ? (
+              {image && !imageFailed ? (
                 <img
                   src={image}
                   alt={`${name || "Your"} profile photo`}
                   className="size-full object-cover"
+                  /*
+                    A stored photo whose URL 404s (an unserved `/media/` path,
+                    a file removed from the bucket) would otherwise show the
+                    browser's broken-image glyph. Falling back to the initials
+                    keeps the avatar readable and states nothing false.
+                  */
+                  onError={() => setImageFailed(true)}
                 />
               ) : (
                 <span aria-hidden="true">{initials(name) || "?"}</span>

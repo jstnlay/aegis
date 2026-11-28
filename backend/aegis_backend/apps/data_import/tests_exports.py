@@ -249,13 +249,13 @@ class ExportSecurityRegressionTest(ExportApiBase):
     """
 
     def test_invalid_file_format_returns_400_with_stable_code(self):
-        resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="pdf")
+        resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="docx")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         body = resp.json()
         self.assertFalse(body["success"])
         self.assertEqual(body["error"]["code"], ExportErrorCode.UNSUPPORTED_FORMAT)
         self.assertEqual(resp.get("Content-Disposition", None), None)
-        self.assertNotIn("pdf", str(body).lower())
+        self.assertNotIn("docx", str(body).lower())
 
     def test_unknown_export_type_path_is_not_matched(self):
         # Trying to reach an export type that does not exist must not fall
@@ -567,6 +567,13 @@ class ExportFormatTest(ExportApiBase):
             ],
         )
 
+    def test_pdf_is_a_real_pdf(self):
+        resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="pdf")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp["Content-Type"], "application/pdf")
+        self.assertTrue(resp.content.startswith(b"%PDF-"))
+        self.assertIn('.pdf"', resp["Content-Disposition"])
+
     def test_stable_expected_headers_grades(self):
         resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="csv")
         rows = self._csv_rows(resp)
@@ -739,7 +746,8 @@ class ExportConstantsTest(TestCase):
     def test_export_formats(self):
         self.assertEqual(ExportFormat.CSV, "csv")
         self.assertEqual(ExportFormat.XLSX, "xlsx")
-        self.assertEqual(ExportFormat.ALL, frozenset({"csv", "xlsx"}))
+        self.assertEqual(ExportFormat.PDF, "pdf")
+        self.assertEqual(ExportFormat.ALL, frozenset({"csv", "xlsx", "pdf"}))
 
     def test_export_types(self):
         self.assertEqual(

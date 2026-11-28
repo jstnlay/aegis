@@ -188,6 +188,37 @@ class SectionViewSet(viewsets.ModelViewSet):
             return qs.filter(pk__in=section_ids).distinct()
         return Section.objects.none()
 
+    def perform_create(self, serializer):
+        section = serializer.save()
+        self._notify_adviser(section, previous_adviser_id=None)
+
+    def perform_update(self, serializer):
+        previous_adviser_id = serializer.instance.adviser_id
+        section = serializer.save()
+        self._notify_adviser(section, previous_adviser_id=previous_adviser_id)
+
+    def _notify_adviser(self, section, *, previous_adviser_id):
+        """Tell a newly assigned adviser, once, without self-notification."""
+        adviser = section.adviser
+        if adviser is None or adviser.pk == previous_adviser_id:
+            return
+        if adviser.user_id == self.request.user.pk:
+            return
+        from apps.notifications.events import dispatch_event
+
+        dispatch_event(
+            "ADVISER_ASSIGNED",
+            recipients=[adviser.user],
+            sender=self.request.user,
+            title=f"Advisory class assigned: {section.name}",
+            message=(
+                f"You are now the adviser of {section.name} "
+                f"({section.grade_level.name})."
+            ),
+            link="/app/faculty/advisory",
+            deduplication_key=f"adviser_assigned:{section.pk}:{adviser.pk}",
+        )
+
 
 def models_Q_or_faculty_sections(faculty_profile):
     """Build a Q object for sections a faculty is associated with."""
