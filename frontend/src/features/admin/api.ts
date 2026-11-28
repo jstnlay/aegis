@@ -1353,6 +1353,14 @@ function invalidateCmsQueries(queryClient: ReturnType<typeof useQueryClient>) {
 }
 
 /**
+ * A CMS write may wait out a cold start: the content service sleeps when the
+ * deployment is quiet, and the server holds the request until Strapi has
+ * woken rather than failing the save (backend `STRAPI_WRITE_TIMEOUT_SECONDS`).
+ * The default 30s client budget would cut that wait short.
+ */
+const CMS_WRITE_TIMEOUT_MS = 75_000
+
+/**
  * Create (`POST .../manage/`) or update (`PATCH .../manage/{id}/`) an
  * announcement. Admin-only on the server; the proxy publishes the entry.
  */
@@ -1367,9 +1375,10 @@ export function useSaveCmsAnnouncement() {
       const path = documentId
         ? `/cms/announcements/manage/${encodeURIComponent(documentId)}/`
         : "/cms/announcements/manage/"
+      const config = { timeout: CMS_WRITE_TIMEOUT_MS }
       const { data } = documentId
-        ? await apiClient.patch<CmsAnnouncement>(path, payload)
-        : await apiClient.post<CmsAnnouncement>(path, payload)
+        ? await apiClient.patch<CmsAnnouncement>(path, payload, config)
+        : await apiClient.post<CmsAnnouncement>(path, payload, config)
       return data
     },
     onSuccess: () => invalidateCmsQueries(queryClient),
@@ -1381,7 +1390,8 @@ export function useDeleteCmsAnnouncement() {
   return useMutation<void, Error, string>({
     mutationFn: async (documentId) => {
       await apiClient.delete(
-        `/cms/announcements/manage/${encodeURIComponent(documentId)}/`
+        `/cms/announcements/manage/${encodeURIComponent(documentId)}/`,
+        { timeout: CMS_WRITE_TIMEOUT_MS }
       )
     },
     onSuccess: () => invalidateCmsQueries(queryClient),
@@ -1399,9 +1409,10 @@ export function useSaveCmsResource() {
       const path = documentId
         ? `/cms/resources/manage/${encodeURIComponent(documentId)}/`
         : "/cms/resources/manage/"
+      const config = { timeout: CMS_WRITE_TIMEOUT_MS }
       const { data } = documentId
-        ? await apiClient.patch<CmsResource>(path, payload)
-        : await apiClient.post<CmsResource>(path, payload)
+        ? await apiClient.patch<CmsResource>(path, payload, config)
+        : await apiClient.post<CmsResource>(path, payload, config)
       return data
     },
     onSuccess: () => invalidateCmsQueries(queryClient),
@@ -1413,7 +1424,8 @@ export function useDeleteCmsResource() {
   return useMutation<void, Error, string>({
     mutationFn: async (documentId) => {
       await apiClient.delete(
-        `/cms/resources/manage/${encodeURIComponent(documentId)}/`
+        `/cms/resources/manage/${encodeURIComponent(documentId)}/`,
+        { timeout: CMS_WRITE_TIMEOUT_MS }
       )
     },
     onSuccess: () => invalidateCmsQueries(queryClient),

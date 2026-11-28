@@ -569,15 +569,30 @@ STRAPI_BASE_URL = config("STRAPI_BASE_URL", default="http://localhost:1337")
 STRAPI_API_TOKEN = config("STRAPI_API_TOKEN", default="")
 STRAPI_WEBHOOK_SECRET = config("STRAPI_WEBHOOK_SECRET", default="")
 
+# How long an admin write waits for Strapi before giving up. Reads get the
+# client's 5-second default and fall back to the last-known-good copy, because
+# a reader must never wait on a sleeping CMS; a *write* has nothing to fall
+# back on, so the first save after a quiet spell waits out the ~1 minute cold
+# start instead of failing (TC-ADM-12 to TC-ADM-15).
+STRAPI_WRITE_TIMEOUT_SECONDS = config(
+    "STRAPI_WRITE_TIMEOUT_SECONDS", default=60, cast=int
+)
+
 # Render puts a free web service to sleep after fifteen minutes without a
 # request, and waking Strapi takes most of a minute. The ticker in
-# apps/cms/keepalive.py reads both feeds from inside this service on the
-# interval below, so the CMS never reaches that threshold and the remembered
-# copy a reader falls back on is never more than one tick old.
+# apps/cms/keepalive.py would read both feeds on the interval below and keep
+# the CMS warm indefinitely.
 #
-# Off by default: a development run, a test run or a one-shot management
-# command must not open network connections of its own accord. A deployment
-# turns it on (see render.yaml).
+# It is OFF in this deployment, and that is a budget decision, not a default:
+# a free Render workspace is granted 750 instance hours per month, shared, and
+# two services that never sleep spend about 1,460. Turning this on alongside
+# the always-on API would make Render suspend *both* at mid-month. What stands
+# in instead is described in render.yaml: readers get the remembered copy, and
+# admin writes wait for the wake.
+#
+# Off by default for the second reason too: a development run, a test run or a
+# one-shot management command must not open network connections of its own
+# accord.
 CMS_KEEPALIVE_ENABLED = config("CMS_KEEPALIVE_ENABLED", default=False, cast=bool)
 CMS_KEEPALIVE_INTERVAL_SECONDS = config(
     "CMS_KEEPALIVE_INTERVAL_SECONDS", default=300, cast=int

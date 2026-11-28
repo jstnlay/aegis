@@ -27,6 +27,14 @@ Copies are stored with no expiry: showing the announcements the school
 published yesterday is a smaller lie than claiming it has no content service,
 and every successful read replaces them. Writes forget the affected keys, so an
 edit never serves the version it replaced.
+
+A copy that a failed attempt just fell back to is *trusted* for
+CHECK_INTERVAL_SECONDS: Strapi is read with a five-second budget, so contacting
+it on every request while it is asleep would make every reader wait those five
+seconds for an answer the copy already holds. The marker is set on the failure,
+not on the success, so an awake Strapi is still asked on every read — that costs
+one fast round trip and is what keeps an entry deleted straight in Strapi from
+hiding behind the copy until the interval lapses.
 """
 
 from datetime import datetime
@@ -47,6 +55,16 @@ PREFIX = "cms:last-good:v1"
 ANNOUNCEMENTS = "announcements"
 RESOURCES = "resources"
 
+# How long a remembered copy answers on its own after a failed attempt.
+# Long enough that a sleeping CMS costs readers no wait, short enough that a
+# direct edit in Strapi shows up without an admin touching AEGIS.
+CHECK_INTERVAL_SECONDS = 300
+
+# Per-key marker, in the cache alone: the durable copy has no column for "when
+# did this last fall back", and it does not need one - losing the cache only
+# costs one real attempt after the next cold start.
+_OUTAGE_SUFFIX = "outage"
+
 
 def announcement_key(document_id):
     return f"announcement:{document_id}"
@@ -60,25 +78,64 @@ def read_through(key, fetch):
     """
     Return `fetch()`'s value, remembered under `key`.
 
-    On a Strapi outage the remembered copy is returned instead. The outage is
-    re-raised when nothing has been remembered yet, so a first-ever read during
+    A copy that a failed attempt just fell back to answers on its own for
+    CHECK_INTERVAL_SECONDS, so a sleeping Strapi is not made to stall every
+    reader for the client's five-second budget. A success leaves no marker:
+    Strapi is awake then, so asking again costs a round trip and keeps an entry
+    deleted straight in Strapi from hiding behind the copy.
+
+    An outage with nothing remembered is re-raised, so a first-ever read during
     an outage still answers 502 rather than pretending the school is empty.
     """
+    remembered = _remembered(key)
+    if remembered is not None and _outage_recently(key):
+        return remembered
     try:
         value = fetch()
     except StrapiUnavailableError:
-        remembered = _remembered(key)
         if remembered is None:
             raise
+        _mark_outage(key)
         return remembered
     _remember(key, value)
+    _clear_outage(key)
     return value
 
 
 def forget(*keys):
     """Drop remembered copies after a write, so the next read refetches."""
-    cache.delete_many([f"{PREFIX}:{key}" for key in keys])
+    cache.delete_many(
+        [f"{PREFIX}:{key}" for key in keys]
+        + [f"{PREFIX}:{key}:{_OUTAGE_SUFFIX}" for key in keys]
+    )
     CmsContentSnapshot.objects.filter(key__in=keys).delete()
+
+
+def refresh(key, fetch):
+    """
+    Fetch regardless of the last check, remember the result, return it.
+
+    This is the keepalive's path: its whole point is to make the request, so it
+    must not be answered from the copy the way `read_through` may answer a
+    reader. It raises the outage to its caller, which is a timer thread that
+    logs it.
+    """
+    value = fetch()
+    _remember(key, value)
+    _clear_outage(key)
+    return value
+
+
+def _mark_outage(key):
+    cache.set(f"{PREFIX}:{key}:{_OUTAGE_SUFFIX}", True, timeout=CHECK_INTERVAL_SECONDS)
+
+
+def _clear_outage(key):
+    cache.delete(f"{PREFIX}:{key}:{_OUTAGE_SUFFIX}")
+
+
+def _outage_recently(key):
+    return cache.get(f"{PREFIX}:{key}:{_OUTAGE_SUFFIX}") is not None
 
 
 def _remember(key, value):

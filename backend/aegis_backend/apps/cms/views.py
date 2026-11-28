@@ -188,8 +188,10 @@ class CmsAnnouncementList(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        items = read_through(
-            ANNOUNCEMENTS, lambda: StrapiClient().list_announcements()
+        items = _cms_read(
+            ANNOUNCEMENTS,
+            lambda: StrapiClient().list_announcements(),
+            lambda: _strapi_patient_client().list_announcements(),
         )
         return _visible_announcements(items, self.request.user)
 
@@ -207,9 +209,10 @@ class CmsAnnouncementDetail(generics.RetrieveAPIView):
 
     def get_object(self):
         document_id = self.kwargs[self.lookup_url_kwarg]
-        announcement = read_through(
+        announcement = _cms_read(
             announcement_key(document_id),
             lambda: StrapiClient().get_announcement(document_id),
+            lambda: _strapi_patient_client().get_announcement(document_id),
         )
         visible = _visible_announcements([announcement], self.request.user)
         if not visible:
@@ -230,7 +233,11 @@ class CmsResourceList(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        items = read_through(RESOURCES, lambda: StrapiClient().list_resources())
+        items = _cms_read(
+            RESOURCES,
+            lambda: StrapiClient().list_resources(),
+            lambda: _strapi_patient_client().list_resources(),
+        )
         return _visible_resources(items, self.request.user)
 
     def list(self, request, *args, **kwargs):
@@ -255,7 +262,11 @@ class PublicCmsAnnouncementList(generics.ListAPIView):
 
     def get_queryset(self):
         return _public_announcements(
-            read_through(ANNOUNCEMENTS, lambda: StrapiClient().list_announcements())
+            _cms_read(
+                ANNOUNCEMENTS,
+                lambda: StrapiClient().list_announcements(),
+                lambda: _strapi_patient_client().list_announcements(),
+            )
         )
 
     def list(self, request, *args, **kwargs):
@@ -281,7 +292,11 @@ class PublicCmsResourceList(generics.ListAPIView):
 
     def get_queryset(self):
         return _public_resources(
-            read_through(RESOURCES, lambda: StrapiClient().list_resources())
+            _cms_read(
+                RESOURCES,
+                lambda: StrapiClient().list_resources(),
+                lambda: _strapi_patient_client().list_resources(),
+            )
         )
 
     def list(self, request, *args, **kwargs):
@@ -298,9 +313,10 @@ class CmsResourceDetail(generics.RetrieveAPIView):
 
     def get_object(self):
         document_id = self.kwargs[self.lookup_url_kwarg]
-        resource = read_through(
+        resource = _cms_read(
             resource_key(document_id),
             lambda: StrapiClient().get_resource(document_id),
+            lambda: _strapi_patient_client().get_resource(document_id),
         )
         visible = _visible_resources([resource], self.request.user)
         if not visible:
@@ -473,13 +489,51 @@ def _cms_unavailable_response():
     )
 
 
+def _strapi_patient_client():
+    """
+    A Strapi client that waits out a cold start instead of failing on it.
+
+    Ordinary reads use the client's 5-second default and fall back to the
+    remembered copy. Two things have nothing to fall back on and so need the
+    longer budget: a *write* (TC-ADM-12 to TC-ADM-15), and a read made when
+    nothing has ever been remembered - a brand-new deployment, or the moment
+    after a write forgot a copy. Without the second use the very first reader
+    after a cold cache met an outage for content the school does have.
+    """
+    return StrapiClient(timeout=settings.STRAPI_WRITE_TIMEOUT_SECONDS)
+
+
+def _cms_read(key, fetch, patient_fetch):
+    """
+    Read through the remembered copy, then once more patiently.
+
+    `fetch` is the ordinary read: it answers from the copy inside the check
+    interval, and falls back to the copy when Strapi is unreachable. That
+    fallback re-raises when *no* copy has ever been taken, and there is nothing
+    to show; `patient_fetch` is the same call on a cold-start budget, which is
+    what makes the copy exist in the first place.
+    """
+    try:
+        return read_through(key, fetch)
+    except StrapiUnavailableError:
+        return read_through(key, patient_fetch)
+
+
 def _cms_admin_error_response(exc):
     if isinstance(exc, StrapiNotFoundError):
         return Response(
             {"detail": "Content not found."}, status=status.HTTP_404_NOT_FOUND
         )
     logger.warning("Strapi admin request failed: %s", exc)
-    return _cms_unavailable_response()
+    return Response(
+        {
+            "detail": (
+                "The content service did not answer. It may still be waking "
+                "up; try the action again in about a minute."
+            )
+        },
+        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
 
 
 class CmsAnnouncementAdminList(APIView):
@@ -496,7 +550,7 @@ class CmsAnnouncementAdminList(APIView):
         if data.get("expires_at") is not None:
             data["expires_at"] = data["expires_at"].isoformat()
         try:
-            item = StrapiClient().create_announcement(data)
+            item = _strapi_patient_client().create_announcement(data)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
         forget(ANNOUNCEMENTS, announcement_key(item["document_id"]))
@@ -519,7 +573,7 @@ class CmsAnnouncementAdminDetail(APIView):
         if data.get("expires_at") is not None:
             data["expires_at"] = data["expires_at"].isoformat()
         try:
-            item = StrapiClient().update_announcement(document_id, data)
+            item = _strapi_patient_client().update_announcement(document_id, data)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
         forget(ANNOUNCEMENTS, announcement_key(document_id))
@@ -527,7 +581,7 @@ class CmsAnnouncementAdminDetail(APIView):
 
     def delete(self, request, document_id):
         try:
-            StrapiClient().delete_announcement(document_id)
+            _strapi_patient_client().delete_announcement(document_id)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
         forget(ANNOUNCEMENTS, announcement_key(document_id))
@@ -546,7 +600,7 @@ class CmsResourceAdminList(APIView):
         if not data.get("target_audience"):
             data["target_audience"] = ["all"]
         try:
-            item = StrapiClient().create_resource(data)
+            item = _strapi_patient_client().create_resource(data)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
         forget(RESOURCES, resource_key(item["document_id"]))
@@ -565,7 +619,7 @@ class CmsResourceAdminDetail(APIView):
         if "target_audience" in data and not data["target_audience"]:
             data["target_audience"] = ["all"]
         try:
-            item = StrapiClient().update_resource(document_id, data)
+            item = _strapi_patient_client().update_resource(document_id, data)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
         forget(RESOURCES, resource_key(document_id))
@@ -573,7 +627,7 @@ class CmsResourceAdminDetail(APIView):
 
     def delete(self, request, document_id):
         try:
-            StrapiClient().delete_resource(document_id)
+            _strapi_patient_client().delete_resource(document_id)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
         forget(RESOURCES, resource_key(document_id))

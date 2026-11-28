@@ -13,14 +13,20 @@ name: Uptime
 
 on:
   schedule:
-    # Every five minutes. A free Render web service sleeps after fifteen
-    # minutes without a request and takes most of a minute to wake, so the
-    # interval has to stay under that threshold with room for GitHub's
-    # scheduling delay. The repository is public, so scheduled runs are not
-    # billed. GitHub throttles scheduled workflows under load: the in-app
-    # keepalive (apps/cms/keepalive.py) and the last-known-good cache are the
-    # backstops when a run is late.
-    - cron: "*/5 * * * *"
+    # Every fifteen minutes. A free Render web service sleeps after fifteen
+    # minutes without a request and takes most of a minute to wake, so this is
+    # the tightest interval that still leaves the API answering without paying
+    # for a service that never sleeps. The repository is public, so scheduled
+    # runs are not billed. GitHub throttles scheduled workflows under load;
+    # the frontend's cold-start retry (frontend/src/lib/api.ts) is the backstop
+    # when a run is late.
+    #
+    # The CMS is deliberately NOT pinged here. A free workspace gets 750
+    # instance hours a month, shared: holding the API awake already spends
+    # almost all of them, and a second always-on service would make Render
+    # suspend both at mid-month. The CMS sleeps, readers get the last-known-good
+    # copy, and an admin's write waits for the wake (render.yaml).
+    - cron: "*/15 * * * *"
   # So the check can be run by hand after a deploy.
   workflow_dispatch:
 
@@ -38,47 +44,17 @@ jobs:
 
     env:
       READY_URL: https://aegis-0pav.onrender.com/api/v1/ready/
-      STRAPI_HEALTH_URL: https://aegis-cms.onrender.com/_health
 
     steps:
       - name: Wake the API
-        # First, so the CMS steps below do not pay this service's cold start
-        # themselves. A free instance needs most of a minute to answer; a
-        # failure here is reported but the probe below is the real check.
+        # A free instance needs most of a minute to answer; a failure here is
+        # reported but the probe below is the real check.
         continue-on-error: true
         run: |
           curl --silent --show-error --fail \
             --max-time 120 \
             --retry 2 --retry-all-errors --retry-delay 10 \
             "$READY_URL" > /dev/null
-
-      - name: Wake the CMS
-        # The Django readiness probe does not touch Strapi, so without this
-        # the CMS still sleeps and the first CMS-backed request pays the cold
-        # start. `_health` is Strapi's own liveness endpoint; a failure here
-        # is reported but does not fail the API uptime check.
-        continue-on-error: true
-        run: |
-          curl --silent --show-error --fail \
-            --max-time 120 \
-            --retry 2 --retry-all-errors --retry-delay 10 \
-            "$STRAPI_HEALTH_URL"
-
-      - name: Warm the cached CMS reads
-        # Waking Strapi is not enough on its own. Django remembers the last
-        # successful CMS read and serves it while Strapi sleeps, so this keeps
-        # that copy current while the CMS is awake - otherwise the next reader
-        # after a quiet night gets "the content service may be unavailable".
-        # Both are public feeds (TC-ADM-12..15, TC-GUI-03 refused these before).
-        continue-on-error: true
-        run: |
-          for feed in announcements resources; do
-            curl --silent --show-error --fail \
-              --max-time 120 \
-              --retry 2 --retry-all-errors --retry-delay 10 \
-              "https://aegis-0pav.onrender.com/api/v1/cms/$feed/public/" \
-              > /dev/null
-          done
 
       - name: Probe the deployment
         run: |
@@ -98,6 +74,6 @@ jobs:
           # cache is printed, not asserted. The Redis instance is on the free
           # tier, and an expired one degrades the rate limits to per-process
           # without failing a request (docs/WEB_APP_PLAN.md section 5.1). That
-          # is worth seeing in this log and not worth a red X every five
+          # is worth seeing in this log and not worth a red X every fifteen
           # minutes.
           echo "$body" | jq -e '.status == "ok" and .database == true' > /dev/null

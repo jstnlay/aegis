@@ -3,18 +3,22 @@ Keep the Strapi instance awake.
 
 Render puts a free web service to sleep after fifteen minutes without a
 request, and waking it takes most of a minute. The uptime workflow warms this
-Django service every five minutes; this ticker does the same job for Strapi
+Django service every fifteen minutes; this ticker does the same job for Strapi
 from inside that service, so the CMS never reaches the sleep threshold that a
 reader experiences as "the content service may be unavailable" (TC-ADM-12 to
 TC-ADM-15, TC-GUI-03).
 
-Each tick reads both feeds through the last-known-good cache, so one pass both
-keeps Strapi awake and replaces the copies a reader would fall back on. That
-keeps CMS reads correct even if Strapi sleeps anyway - a throttled workflow, a
-redeploy, or an instance that Render recycled.
+Each tick fetches both feeds, so one pass both keeps Strapi awake and replaces
+the copies a reader would fall back on. That keeps CMS reads correct even if
+Strapi sleeps anyway - a throttled workflow, a redeploy, or an instance that
+Render recycled.
 
-Enabled by CMS_KEEPALIVE_ENABLED, which the deployment sets and development
-does not (see config/settings/base.py).
+Enabled by CMS_KEEPALIVE_ENABLED, which development leaves off. The free
+deployment leaves it off too: a free Render workspace is granted 750 instance
+hours per month, shared, and holding *both* the API and the CMS awake spends
+about 1,460 of them, so Render would suspend both at mid-month. It is kept for
+a deployment that can pay for the CMS instance; the free one keeps readers
+served from the last-known-good copy instead (render.yaml, content_cache.py).
 """
 
 import logging
@@ -23,7 +27,7 @@ import time
 
 from django.conf import settings
 
-from .content_cache import ANNOUNCEMENTS, RESOURCES, read_through
+from .content_cache import ANNOUNCEMENTS, RESOURCES, refresh
 from .services.strapi_client import StrapiClient, StrapiError
 
 logger = logging.getLogger("apps.cms")
@@ -46,7 +50,7 @@ def refresh_cms_content():
     refreshed = 0
     for key, fetch in feeds:
         try:
-            read_through(key, fetch)
+            refresh(key, fetch)
         except StrapiError as exc:
             logger.warning("CMS keepalive could not refresh %s: %s", key, exc)
         else:

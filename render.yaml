@@ -129,17 +129,18 @@ services:
       - key: STRAPI_WEBHOOK_SECRET
         sync: false
 
-      # Keeps the CMS warm. The aegis-cms service below is on a paid plan so it
-      # does not spin down on its own; this ticker is the in-app belt for that
-      # promise, reading both CMS feeds every five minutes
-      # (apps/cms/keepalive.py) and refreshing the last-known-good copies at
-      # the same time. It would also be what keeps a free Strapi awake, but a
-      # free workspace's 750 shared instance hours cannot cover two always-on
-      # services, so the CMS plan is paid rather than free.
-      - key: CMS_KEEPALIVE_ENABLED
-        value: "true"
-      - key: CMS_KEEPALIVE_INTERVAL_SECONDS
-        value: "300"
+      # The CMS is NOT held awake by this service. A free Render workspace is
+      # granted 750 instance hours per calendar month, shared, and a service
+      # that never sleeps spends about 730 of them on its own: this API keeps
+      # the allowance to itself, because it is the one every role opens the app
+      # against. A CMS ticker here would push the workspace past 750 and make
+      # Render suspend *every* free service until the next month, which is worse
+      # than the cold start it was meant to hide.
+      #
+      # What a sleeping Strapi costs instead: readers never wait for it (the
+      # last-known-good copy in apps/cms/content_cache.py answers), and an
+      # admin's first write after a quiet spell waits for the ~1 minute wake
+      # (apps/cms/views.py widens the write timeout for exactly that).
 
       # Uploaded media (profile photos) in Supabase Storage (S3-compatible).
       # The free plan has no persistent disk, so a file written to the
@@ -269,23 +270,24 @@ services:
   # lost on every redeploy unless the optional Supabase Storage provider is
   # configured (SUPABASE_S3_* below); the AEGIS flow works either way.
   #
-  # This service is deliberately NOT on the free plan. Render spins a free web
-  # service down after fifteen minutes without a request and takes about a
-  # minute to wake it, and a free workspace is granted only 750 instance hours
-  # per month, shared - enough for one always-on service, not for two. A
-  # sleeping CMS was what a reader met as "the content service may be
-  # unavailable" (TC-ADM-12 to TC-ADM-15, TC-GUI-03), and keeping a free CMS
-  # awake around the clock would consume the whole workspace's hours and
-  # suspend both services mid-month. The smallest paid plan never spins down,
-  # so the CMS is always awake and the API keeps the free hours to itself.
+  # Kept on the free plan, and free is why the CMS is allowed to sleep. Render
+  # spins a free web service down after fifteen minutes without a request and
+  # takes about a minute to wake it, so a reader used to meet "the content
+  # service may be unavailable" (TC-ADM-12 to TC-ADM-15, TC-GUI-03). Two
+  # things stand in for an always-on CMS instead, because a free workspace's
+  # 750 shared instance hours cannot host two services that never sleep:
   #
-  # Requires a payment method on the Render workspace. Without one the
-  # blueprint sync is rejected; the deployed API still serves the last
-  # remembered content either way (apps/cms/content_cache.py).
+  #   * Readers are served the last-known-good copy of every feed, so a
+  #     sleeping Strapi is never visible to them (apps/cms/content_cache.py).
+  #   * An admin's write wakes Strapi and waits for it, rather than failing
+  #     (apps/cms/views.py).
+  #
+  # Content itself is durable regardless: it lives in Supabase Postgres, not on
+  # this service's disk.
   - type: web
     name: aegis-cms
     runtime: node
-    plan: 0.5c-512mb
+    plan: free
     region: singapore
     branch: master
     rootDir: cms

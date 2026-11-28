@@ -27,7 +27,7 @@ from apps.accounts.models import (
     StudentProfile,
 )
 from apps.academics.models import AcademicYear, GradeLevel, Section
-from apps.cms import keepalive
+from apps.cms import content_cache, keepalive
 from apps.cms.keepalive import refresh_cms_content, start_keepalive
 from apps.cms.models import CmsContentSnapshot, CmsWebhookEvent
 from apps.cms.services.recipients import resolve_announcement_recipients
@@ -1007,7 +1007,10 @@ class CmsAdminAuthoringTest(CmsTestBase):
         sent = mock_client.return_value.create_announcement.call_args.args[0]
         self.assertEqual(sent["target_roles"], ["student"])
 
-    def test_strapi_error_returns_502_not_500(self):
+    def test_strapi_error_returns_503_with_a_retry_hint(self):
+        # A write that meets a sleeping CMS is a transient condition, not a
+        # broken gateway: the copy a reader would fall back on does not help a
+        # write, so the admin is told to try again once Strapi is awake.
         from apps.cms.services.strapi_client import StrapiError
 
         with mock.patch("apps.cms.views.StrapiClient") as mock_client:
@@ -1019,7 +1022,22 @@ class CmsAdminAuthoringTest(CmsTestBase):
                 {"title": "Broken", "content": "Body"},
                 format="json",
             )
-        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+        self.assertEqual(
+            response.status_code, status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+        self.assertIn("try the action again", response.data["detail"])
+
+    def test_admin_write_waits_longer_than_a_read(self):
+        # The patient client, not the read default, is what lets the first save
+        # after a quiet spell outlast Strapi's ~1 minute cold start.
+        from django.conf import settings
+
+        from apps.cms.views import _strapi_patient_client
+
+        self.assertEqual(
+            _strapi_patient_client().timeout,
+            settings.STRAPI_WRITE_TIMEOUT_SECONDS,
+        )
 
     def test_admin_updates_and_deletes_announcement(self):
         with mock.patch("apps.cms.views.StrapiClient") as mock_client:
@@ -1368,6 +1386,72 @@ class CmsContentCacheTest(CmsTestBase):
         self.assertEqual(
             [item["title"] for item in response.data["results"]],
             ["After the edit"],
+        )
+
+    def test_a_recently_failed_read_serves_the_copy_without_contacting_strapi(self):
+        # The outage marker is what keeps a sleeping CMS off the read path:
+        # without it every reader pays the client's five-second budget for an
+        # answer the copy already holds. It is set by the failure, so an awake
+        # Strapi is still asked on every read.
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement()
+            ]
+            self.client.get("/api/v1/cms/announcements/")
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            first = self.client.get("/api/v1/cms/announcements/")
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            second = self.client.get("/api/v1/cms/announcements/")
+        mock_client.return_value.list_announcements.assert_not_called()
+        self.assertEqual(
+            [item["title"] for item in second.data["results"]], ["Sports Fest"]
+        )
+
+    def test_an_expired_marker_retries_strapi_and_a_success_clears_it(self):
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement()
+            ]
+            self.client.get("/api/v1/cms/announcements/")
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            self.client.get("/api/v1/cms/announcements/")
+
+        # Past the interval the marker is gone, so the copy is no longer
+        # trusted and Strapi is tried again.
+        cache.delete(
+            f"{content_cache.PREFIX}:{content_cache.ANNOUNCEMENTS}:outage"
+        )
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement(title="New News")
+            ]
+            refreshed = self.client.get("/api/v1/cms/announcements/")
+        mock_client.return_value.list_announcements.assert_called_once()
+        self.assertEqual(
+            [item["title"] for item in refreshed.data["results"]], ["New News"]
+        )
+
+        # The success cleared the marker, so the next read asks Strapi again
+        # instead of hiding a later edit behind the copy.
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement(title="Newest News")
+            ]
+            again = self.client.get("/api/v1/cms/announcements/")
+        mock_client.return_value.list_announcements.assert_called_once()
+        self.assertEqual(
+            [item["title"] for item in again.data["results"]], ["Newest News"]
         )
 
 

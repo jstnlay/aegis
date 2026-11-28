@@ -180,7 +180,7 @@ errors and unhandled rejections go through the SDK's default handlers.
 
 ### Uptime check
 
-`.github/workflows/uptime.yml` runs every five minutes and fails when
+`.github/workflows/uptime.yml` runs every fifteen minutes and fails when
 `GET https://aegis-0pav.onrender.com/api/v1/ready/` does not answer
 `{"status":"ok","database":true,…}`. It is a scheduled workflow rather than a
 CI step on purpose: it reports on what is deployed, not on what is in a push,
@@ -189,45 +189,44 @@ printed and not asserted — the Redis instance is on the free tier, and an
 expired one degrades the rate limits without failing a request
 (`WEB_APP_PLAN.md` §5.1).
 
-The same run wakes the CMS and then fetches both public CMS feeds, which
-refreshes the last-known-good copies a reader falls back on while Strapi is
-away (`apps/cms/content_cache.py`).
+The interval is fifteen minutes because a free service sleeps after fifteen
+minutes without a request: one minute shorter would spend the workspace's whole
+monthly allowance on this one service. It does not touch the CMS (see below).
 
 It is a "watch this if it goes red" check, not an alerting system: nothing has
 notification routing, so a failure is a red run in the Actions tab. Route it to
 a Sentry cron monitor or a mail step if it ever needs to wake someone.
 
-### Keeping the CMS awake, and the content visible
+### The CMS sleeps, and why that is the free choice
 
 Render sleeps a *free* web service after fifteen minutes without a request, and
 waking it takes most of a minute. A free workspace is granted 750 instance
-hours per month, shared across its free services: enough for one always-on
-service, not for two. Keeping both a free API and a free CMS awake around the
-clock would consume the whole allowance and suspend every free web service
-until the next month (https://render.com/docs/free#monthly-usage-limits), which
-is worse than any cold start.
+hours per month, shared across its free services — about one service that never
+sleeps. Keeping both the API and the CMS awake around the clock would spend
+about 1,460 and make Render suspend every free web service until the next month
+(https://render.com/docs/free#monthly-usage-limits), which is worse than any
+cold start. So the API keeps the allowance and the CMS is allowed to sleep.
 
-So the two promises are met by two mechanisms:
+Both promises are still kept, by two mechanisms rather than one:
 
-- **The CMS is always awake** because `aegis-cms` is on a paid instance
-  (`plan: 0.5c-512mb` in `render.yaml`), which never spins down. The Django
-  service also reads both CMS feeds every five minutes
-  (`apps/cms/keepalive.py`, `CMS_KEEPALIVE_INTERVAL_SECONDS`, default 300) as
-  an in-app belt. The keepalive thread starts from `config/wsgi.py` when
-  `CMS_KEEPALIVE_ENABLED` is on, which `render.yaml` sets for the Django
-  service; off everywhere else, so `manage.py` commands, tests and a
-  development run open no connections of their own accord.
 - **The content is visible every time** because every successful CMS read is
   remembered twice — in the shared cache and as a row in Django's own database
   (`CmsContentSnapshot`, see `apps/cms/content_cache.py`). A read that fails
   because Strapi is unreachable is served the remembered copy instead, so a
-  reader never sees an outage even if the CMS is redeploying, the free Redis
-  instance has just restarted and lost its data, or the keepalive is late. A
-  missing announcement still 404s: only *unreachable* falls back to the copy.
+  reader never meets an outage even while the CMS is asleep, redeploying, or
+  after the free Redis instance has restarted and lost its data. A missing
+  announcement still 404s: only *unreachable* falls back to the copy.
+- **An admin's write waits for the wake** instead of failing. Reads get the
+  client's 5-second budget and fall back to the copy; a write has nothing to
+  fall back on, so it gets `STRAPI_WRITE_TIMEOUT_SECONDS` (default 60,
+  `apps/cms/views.py`) and the frontend's matching 75-second budget. The page
+  load that precedes any edit also touches Strapi, so the instance is usually
+  already waking by the time the save is sent.
 
-The paid CMS plan requires a payment method on the Render workspace. Without
-one, the blueprint sync is rejected; the deployed API keeps serving the
-remembered content regardless.
+`apps/cms/keepalive.py` still holds the always-awake mechanism, and
+`render.yaml` no longer sets `CMS_KEEPALIVE_ENABLED`. It is kept for a
+deployment that can pay for the CMS instance; turning it on next to the
+always-on API is what exceeds the free allowance.
 
 ## Web Push
 
