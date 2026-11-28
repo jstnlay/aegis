@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -66,5 +66,24 @@ describe("AnnouncementsPage", () => {
     renderPage()
 
     expect(screen.getByText(/No announcements yet/i)).toBeInTheDocument()
+  })
+
+  it("offers a working retry when the content service cannot be reached", () => {
+    const refetch = vi.fn()
+    mockedUseCmsAnnouncements.mockReturnValue({
+      data: [],
+      isLoading: false,
+      isError: true,
+      isFetching: false,
+      refetch,
+    } as unknown as ReturnType<typeof useCmsAnnouncements>)
+
+    renderPage()
+
+    expect(
+      screen.getByText(/content service may be unavailable/i)
+    ).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    expect(refetch).toHaveBeenCalledTimes(1)
   })
 })

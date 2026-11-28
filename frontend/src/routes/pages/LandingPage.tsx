@@ -596,6 +596,20 @@ function AnnouncementsSection() {
       <div className="landing-announcement-updates">
         {query.isLoading ? (
           <FeedLoading label="Loading announcements" />
+        ) : query.isError ? (
+          /*
+           * Without this branch an unreachable CMS fell through to "That's all
+           * for now", which reads as "the school published nothing" - the one
+           * thing the feed's own FAQ promises never to say.
+           */
+          <FeedState
+            variant="outline"
+            message="Announcements are temporarily unavailable."
+            retry={() => {
+              void query.refetch()
+            }}
+            fetching={query.isFetching}
+          />
         ) : items.length > 0 ? (
           <ul className="landing-feed-list">
             {items.map((item) => (

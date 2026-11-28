@@ -128,7 +128,7 @@ describe("homepage interactions", () => {
     }
   })
 
-  it("keeps the event and closing note visible when the announcement feed fails", () => {
+  it("keeps the supplied event visible and offers a retry when the feeds fail", () => {
     const announcements = {
       ...empty(),
       isError: true,
@@ -147,16 +147,17 @@ describe("homepage interactions", () => {
     expect(
       news.getByRole("heading", { name: "Mister & Miss HIS CARE 2027!" })
     ).toBeInTheDocument()
-    expect(news.getByRole("status")).toHaveTextContent(
-      "That's all for now. Check back for more school announcements."
+    // The feed says it cannot reach the content service instead of reading as
+    // "the school published nothing" - which is what the page's own FAQ
+    // promises, and what an unreachable CMS used to look like here.
+    expect(news.getByRole("alert")).toHaveTextContent(
+      "Announcements are temporarily unavailable."
     )
-    expect(
-      news.queryByRole("button", { name: "Retry" })
-    ).not.toBeInTheDocument()
-    expect(news.queryByRole("alert")).not.toBeInTheDocument()
+    expect(news.queryByText(/That's all for now/)).not.toBeInTheDocument()
+    fireEvent.click(news.getByRole("button", { name: "Retry" }))
+    expect(announcements.refetch).toHaveBeenCalledTimes(1)
     fireEvent.click(files.getByRole("button", { name: "Retry" }))
     expect(resources.refetch).toHaveBeenCalledTimes(1)
-    expect(announcements.refetch).not.toHaveBeenCalled()
     expect(screen.queryByText(/private upstream/)).not.toBeInTheDocument()
   })
 

@@ -15,6 +15,10 @@ CMS integration views.
    unrestricted Strapi media URL; bytes are fetched server-side from
    the trusted Strapi origin only after the same audience/role
    authorization that gates Resource metadata.
+
+Reads go through `content_cache.read_through`: Strapi sleeps on the free
+Render plan, and the last successful answer is served while it does, so a
+sleeping CMS reads as a slightly stale school rather than a broken one.
 """
 
 import hmac
@@ -31,6 +35,14 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .content_cache import (
+    ANNOUNCEMENTS,
+    RESOURCES,
+    announcement_key,
+    forget,
+    read_through,
+    resource_key,
+)
 from .models import SystemSetting
 from .serializers import (
     CmsAnnouncementSerializer,
@@ -176,8 +188,9 @@ class CmsAnnouncementList(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        client = StrapiClient()
-        items = client.list_announcements()
+        items = read_through(
+            ANNOUNCEMENTS, lambda: StrapiClient().list_announcements()
+        )
         return _visible_announcements(items, self.request.user)
 
     def list(self, request, *args, **kwargs):
@@ -194,8 +207,10 @@ class CmsAnnouncementDetail(generics.RetrieveAPIView):
 
     def get_object(self):
         document_id = self.kwargs[self.lookup_url_kwarg]
-        client = StrapiClient()
-        announcement = client.get_announcement(document_id)
+        announcement = read_through(
+            announcement_key(document_id),
+            lambda: StrapiClient().get_announcement(document_id),
+        )
         visible = _visible_announcements([announcement], self.request.user)
         if not visible:
             raise NotFound("Announcement not found.")
@@ -215,8 +230,7 @@ class CmsResourceList(generics.ListAPIView):
     permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        client = StrapiClient()
-        items = client.list_resources()
+        items = read_through(RESOURCES, lambda: StrapiClient().list_resources())
         return _visible_resources(items, self.request.user)
 
     def list(self, request, *args, **kwargs):
@@ -240,8 +254,9 @@ class PublicCmsAnnouncementList(generics.ListAPIView):
     authentication_classes = []
 
     def get_queryset(self):
-        client = StrapiClient()
-        return _public_announcements(client.list_announcements())
+        return _public_announcements(
+            read_through(ANNOUNCEMENTS, lambda: StrapiClient().list_announcements())
+        )
 
     def list(self, request, *args, **kwargs):
         try:
@@ -265,8 +280,9 @@ class PublicCmsResourceList(generics.ListAPIView):
     authentication_classes = []
 
     def get_queryset(self):
-        client = StrapiClient()
-        return _public_resources(client.list_resources())
+        return _public_resources(
+            read_through(RESOURCES, lambda: StrapiClient().list_resources())
+        )
 
     def list(self, request, *args, **kwargs):
         try:
@@ -282,8 +298,10 @@ class CmsResourceDetail(generics.RetrieveAPIView):
 
     def get_object(self):
         document_id = self.kwargs[self.lookup_url_kwarg]
-        client = StrapiClient()
-        resource = client.get_resource(document_id)
+        resource = read_through(
+            resource_key(document_id),
+            lambda: StrapiClient().get_resource(document_id),
+        )
         visible = _visible_resources([resource], self.request.user)
         if not visible:
             raise NotFound("Resource not found.")
@@ -481,6 +499,7 @@ class CmsAnnouncementAdminList(APIView):
             item = StrapiClient().create_announcement(data)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
+        forget(ANNOUNCEMENTS, announcement_key(item["document_id"]))
         return Response(item, status=status.HTTP_201_CREATED)
 
 
@@ -503,6 +522,7 @@ class CmsAnnouncementAdminDetail(APIView):
             item = StrapiClient().update_announcement(document_id, data)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
+        forget(ANNOUNCEMENTS, announcement_key(document_id))
         return Response(item)
 
     def delete(self, request, document_id):
@@ -510,6 +530,7 @@ class CmsAnnouncementAdminDetail(APIView):
             StrapiClient().delete_announcement(document_id)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
+        forget(ANNOUNCEMENTS, announcement_key(document_id))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -528,6 +549,7 @@ class CmsResourceAdminList(APIView):
             item = StrapiClient().create_resource(data)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
+        forget(RESOURCES, resource_key(item["document_id"]))
         return Response(item, status=status.HTTP_201_CREATED)
 
 
@@ -546,6 +568,7 @@ class CmsResourceAdminDetail(APIView):
             item = StrapiClient().update_resource(document_id, data)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
+        forget(RESOURCES, resource_key(document_id))
         return Response(item)
 
     def delete(self, request, document_id):
@@ -553,6 +576,7 @@ class CmsResourceAdminDetail(APIView):
             StrapiClient().delete_resource(document_id)
         except StrapiError as exc:
             return _cms_admin_error_response(exc)
+        forget(RESOURCES, resource_key(document_id))
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

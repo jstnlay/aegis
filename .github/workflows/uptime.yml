@@ -49,6 +49,22 @@ jobs:
             --retry 2 --retry-all-errors --retry-delay 10 \
             "$STRAPI_HEALTH_URL"
 
+      - name: Warm the cached CMS reads
+        # Waking Strapi is not enough on its own. Django remembers the last
+        # successful CMS read and serves it while Strapi sleeps, so this keeps
+        # that copy current while the CMS is awake - otherwise the next reader
+        # after a quiet night gets "the content service may be unavailable".
+        # Both are public feeds (TC-ADM-12..15, TC-GUI-03 refused these before).
+        continue-on-error: true
+        run: |
+          for feed in announcements resources; do
+            curl --silent --show-error --fail \
+              --max-time 120 \
+              --retry 2 --retry-all-errors --retry-delay 10 \
+              "https://aegis-0pav.onrender.com/api/v1/cms/$feed/public/" \
+              > /dev/null
+          done
+
       - name: Probe the deployment
         run: |
           set -euo pipefail

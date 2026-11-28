@@ -31,6 +31,8 @@ from apps.cms.models import CmsWebhookEvent
 from apps.cms.services.recipients import resolve_announcement_recipients
 from apps.cms.services.strapi_client import (
     StrapiClient,
+    StrapiNotFoundError,
+    StrapiUnavailableError,
     normalize_announcement,
     normalize_resource,
 )
@@ -76,6 +78,13 @@ def publish_payload(document_id="doc-abc123", published_at=None):
 
 class CmsTestBase(TestCase):
     """Shared users/academic structure mirroring the other phase suites."""
+
+    def tearDown(self):
+        # The last-known-good content cache is process-wide, so a test that
+        # populates it would otherwise decide the result of the next test's
+        # "Strapi is down" case. Cleared here rather than in setUp so a
+        # subclass that shadows setUp cannot skip it.
+        cache.clear()
 
     @classmethod
     def setUpTestData(cls):
@@ -1150,6 +1159,137 @@ class PublicCmsEndpointsTest(CmsTestBase):
             )
             response = self.client.get("/api/v1/cms/resources/public/")
         self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+
+
+# ---------------------------------------------------------------------------
+# Last-known-good cache: a sleeping Strapi must not read as a broken one
+# ---------------------------------------------------------------------------
+
+
+class CmsContentCacheTest(CmsTestBase):
+    """
+    Strapi sleeps on the free Render plan and takes most of a minute to wake,
+    while the proxy reads it with a five-second budget. The remembered copy is
+    what turns that first request back into the announcements the school
+    published instead of "the content service may be unavailable".
+    """
+
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.student_user)
+
+    def _list_then_outage(self):
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement()
+            ]
+            first = self.client.get("/api/v1/cms/announcements/")
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            return self.client.get("/api/v1/cms/announcements/")
+
+    def test_remembered_list_is_served_while_strapi_is_unreachable(self):
+        response = self._list_then_outage()
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["title"] for item in response.data["results"]], ["Sports Fest"]
+        )
+
+    def test_role_filtering_still_applies_to_the_remembered_list(self):
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement(),
+                canonical_announcement(
+                    document_id="doc-parent", title="Parents Only",
+                    target_roles=["parent"],
+                ),
+            ]
+            self.client.get("/api/v1/cms/announcements/")
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            response = self.client.get("/api/v1/cms/announcements/")
+        self.assertEqual(
+            [item["title"] for item in response.data["results"]], ["Sports Fest"]
+        )
+
+    def test_outage_without_a_remembered_copy_still_answers_502(self):
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_resources.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            response = self.client.get("/api/v1/cms/resources/")
+        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
+
+    def test_public_feed_shares_the_remembered_copy(self):
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement()
+            ]
+            self.client.get("/api/v1/cms/announcements/public/")
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            response = self.client.get("/api/v1/cms/announcements/public/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["title"] for item in response.data["results"]], ["Sports Fest"]
+        )
+
+    def test_deleted_announcement_is_not_restored_from_the_cache(self):
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.get_announcement.return_value = (
+                canonical_announcement()
+            )
+            first = self.client.get("/api/v1/cms/announcements/doc-abc123/")
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.get_announcement.side_effect = (
+                StrapiNotFoundError("gone")
+            )
+            response = self.client.get("/api/v1/cms/announcements/doc-abc123/")
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_an_edit_replaces_the_remembered_list(self):
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement(title="Before the edit")
+            ]
+            self.client.get("/api/v1/cms/announcements/")
+
+        admin = APIClient()
+        admin.force_authenticate(user=self.admin_user)
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.create_announcement.return_value = (
+                canonical_announcement(document_id="new-doc", title="After")
+            )
+            created = admin.post(
+                "/api/v1/cms/announcements/manage/",
+                {"title": "After", "content": "Body"},
+                format="json",
+            )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+
+        # The write forgot the list, so the read goes back to Strapi and the
+        # reader sees the new announcement rather than the one it replaced.
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement(title="After the edit")
+            ]
+            response = self.client.get("/api/v1/cms/announcements/")
+        self.assertEqual(
+            [item["title"] for item in response.data["results"]],
+            ["After the edit"],
+        )
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
 import {
   Card,
   CardDescription,
@@ -102,7 +103,23 @@ export function AnnouncementsPage() {
           </div>
         </PendingRegion>
       ) : query.isError ? (
-        <ErrorNote message="Unable to load announcements. The content service may be unavailable." />
+        <div className="space-y-3">
+          <ErrorNote message="Unable to load announcements. The content service may be unavailable." />
+          {/*
+           * The feed is read with retry disabled, so this button is the
+           * deliberate second attempt: one more click costs a reader seconds,
+           * an automatic retry costs everyone seconds on a service that is
+           * simply asleep.
+           */}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void query.refetch()}
+            disabled={query.isFetching}
+          >
+            {query.isFetching ? "Trying again…" : "Try again"}
+          </Button>
+        </div>
       ) : announcements.length === 0 ? (
         <EmptyState message="No announcements yet. Check back later." />
       ) : (
