@@ -569,6 +569,20 @@ STRAPI_BASE_URL = config("STRAPI_BASE_URL", default="http://localhost:1337")
 STRAPI_API_TOKEN = config("STRAPI_API_TOKEN", default="")
 STRAPI_WEBHOOK_SECRET = config("STRAPI_WEBHOOK_SECRET", default="")
 
+# Render puts a free web service to sleep after fifteen minutes without a
+# request, and waking Strapi takes most of a minute. The ticker in
+# apps/cms/keepalive.py reads both feeds from inside this service on the
+# interval below, so the CMS never reaches that threshold and the remembered
+# copy a reader falls back on is never more than one tick old.
+#
+# Off by default: a development run, a test run or a one-shot management
+# command must not open network connections of its own accord. A deployment
+# turns it on (see render.yaml).
+CMS_KEEPALIVE_ENABLED = config("CMS_KEEPALIVE_ENABLED", default=False, cast=bool)
+CMS_KEEPALIVE_INTERVAL_SECONDS = config(
+    "CMS_KEEPALIVE_INTERVAL_SECONDS", default=300, cast=int
+)
+
 # ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------

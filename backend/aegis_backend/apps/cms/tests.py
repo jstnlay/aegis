@@ -27,7 +27,9 @@ from apps.accounts.models import (
     StudentProfile,
 )
 from apps.academics.models import AcademicYear, GradeLevel, Section
-from apps.cms.models import CmsWebhookEvent
+from apps.cms import keepalive
+from apps.cms.keepalive import refresh_cms_content, start_keepalive
+from apps.cms.models import CmsContentSnapshot, CmsWebhookEvent
 from apps.cms.services.recipients import resolve_announcement_recipients
 from apps.cms.services.strapi_client import (
     StrapiClient,
@@ -1259,6 +1261,83 @@ class CmsContentCacheTest(CmsTestBase):
             response = self.client.get("/api/v1/cms/announcements/doc-abc123/")
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
+    def test_the_durable_copy_covers_a_lost_cache(self):
+        # A free Redis instance loses everything when it restarts. The copy in
+        # the database is what keeps the first read after that from being an
+        # outage, cache empty and Strapi asleep at the same time.
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement()
+            ]
+            self.client.get("/api/v1/cms/announcements/")
+
+        cache.clear()
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            response = self.client.get("/api/v1/cms/announcements/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["title"] for item in response.data["results"]], ["Sports Fest"]
+        )
+
+    def test_the_durable_copy_keeps_an_expired_announcement_hidden(self):
+        # The copy travels through a JSON column, which cannot hold a datetime.
+        # If `expires_at` came back as a string, the comparison in
+        # _visible_announcements would raise instead of hiding this one.
+        stale = canonical_announcement(
+            document_id="doc-old",
+            title="Old News",
+            expires_at=timezone.now() - timedelta(days=1),
+        )
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                stale,
+                canonical_announcement(document_id="doc-new", title="New News"),
+            ]
+            self.client.get("/api/v1/cms/announcements/")
+
+        cache.clear()
+
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            response = self.client.get("/api/v1/cms/announcements/")
+        self.assertEqual(
+            [item["title"] for item in response.data["results"]], ["New News"]
+        )
+
+    def test_a_deleted_announcement_leaves_no_durable_copy_behind(self):
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.get_announcement.return_value = (
+                canonical_announcement()
+            )
+            self.client.get("/api/v1/cms/announcements/doc-abc123/")
+        self.assertTrue(
+            CmsContentSnapshot.objects.filter(
+                key="announcement:doc-abc123"
+            ).exists()
+        )
+
+        admin = APIClient()
+        admin.force_authenticate(user=self.admin_user)
+        with mock.patch("apps.cms.views.StrapiClient"):
+            deleted = admin.delete(
+                "/api/v1/cms/announcements/manage/doc-abc123/"
+            )
+        self.assertEqual(deleted.status_code, status.HTTP_204_NO_CONTENT)
+
+        # A write must forget the durable copy as well as the cached one, or a
+        # deleted announcement comes back the next time Strapi is asleep.
+        self.assertFalse(
+            CmsContentSnapshot.objects.filter(
+                key="announcement:doc-abc123"
+            ).exists()
+        )
+
     def test_an_edit_replaces_the_remembered_list(self):
         with mock.patch("apps.cms.views.StrapiClient") as mock_client:
             mock_client.return_value.list_announcements.return_value = [
@@ -1290,6 +1369,75 @@ class CmsContentCacheTest(CmsTestBase):
             [item["title"] for item in response.data["results"]],
             ["After the edit"],
         )
+
+
+# ---------------------------------------------------------------------------
+# Keepalive: Strapi must not be allowed to fall asleep
+# ---------------------------------------------------------------------------
+
+
+class CmsKeepaliveTest(CmsTestBase):
+    """
+    Render sleeps a free web service after fifteen minutes without a request.
+    The ticker reads both feeds from inside this service on a shorter interval
+    than that, so the CMS is never the part of the chain that is asleep.
+    """
+
+    def setUp(self):
+        keepalive._started.clear()
+
+    def tearDown(self):
+        keepalive._started.clear()
+        super().tearDown()
+
+    def test_a_tick_refreshes_both_feeds(self):
+        with mock.patch("apps.cms.keepalive.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.return_value = [
+                canonical_announcement()
+            ]
+            mock_client.return_value.list_resources.return_value = []
+            refreshed = refresh_cms_content()
+
+        self.assertEqual(refreshed, 2)
+
+        # The tick is worth more than a liveness ping: the copies it leaves
+        # behind are what a reader gets while Strapi sleeps.
+        client = APIClient()
+        client.force_authenticate(user=self.student_user)
+        with mock.patch("apps.cms.views.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            response = client.get("/api/v1/cms/announcements/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            [item["title"] for item in response.data["results"]], ["Sports Fest"]
+        )
+
+    def test_a_tick_reports_an_outage_instead_of_raising(self):
+        with mock.patch("apps.cms.keepalive.StrapiClient") as mock_client:
+            mock_client.return_value.list_announcements.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            mock_client.return_value.list_resources.side_effect = (
+                StrapiUnavailableError("asleep")
+            )
+            refreshed = refresh_cms_content()
+
+        self.assertEqual(refreshed, 0)
+
+    def test_a_test_run_starts_no_thread(self):
+        self.assertIsNone(start_keepalive())
+
+    @override_settings(CMS_KEEPALIVE_ENABLED=True)
+    def test_one_daemon_thread_when_the_deployment_asks_for_it(self):
+        with mock.patch("apps.cms.keepalive.refresh_cms_content"):
+            thread = start_keepalive()
+            second = start_keepalive()
+
+        self.assertIsNotNone(thread)
+        self.assertTrue(thread.daemon)
+        self.assertIsNone(second, "a second thread would double the CMS traffic")
 
 
 # ---------------------------------------------------------------------------

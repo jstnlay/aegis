@@ -13,10 +13,14 @@ name: Uptime
 
 on:
   schedule:
-    # Every 15 minutes. GitHub throttles scheduled runs under load, so this is
-    # "about every 15 minutes", which is the right precision for an uptime
-    # check on a free instance with a ~50 s cold start.
-    - cron: "*/15 * * * *"
+    # Every five minutes. A free Render web service sleeps after fifteen
+    # minutes without a request and takes most of a minute to wake, so the
+    # interval has to stay under that threshold with room for GitHub's
+    # scheduling delay. The repository is public, so scheduled runs are not
+    # billed. GitHub throttles scheduled workflows under load: the in-app
+    # keepalive (apps/cms/keepalive.py) and the last-known-good cache are the
+    # backstops when a run is late.
+    - cron: "*/5 * * * *"
   # So the check can be run by hand after a deploy.
   workflow_dispatch:
 
@@ -37,6 +41,17 @@ jobs:
       STRAPI_HEALTH_URL: https://aegis-cms.onrender.com/_health
 
     steps:
+      - name: Wake the API
+        # First, so the CMS steps below do not pay this service's cold start
+        # themselves. A free instance needs most of a minute to answer; a
+        # failure here is reported but the probe below is the real check.
+        continue-on-error: true
+        run: |
+          curl --silent --show-error --fail \
+            --max-time 120 \
+            --retry 2 --retry-all-errors --retry-delay 10 \
+            "$READY_URL" > /dev/null
+
       - name: Wake the CMS
         # The Django readiness probe does not touch Strapi, so without this
         # the CMS still sleeps and the first CMS-backed request pays the cold
@@ -83,5 +98,6 @@ jobs:
           # cache is printed, not asserted. The Redis instance is on the free
           # tier, and an expired one degrades the rate limits to per-process
           # without failing a request (docs/WEB_APP_PLAN.md section 5.1). That
-          # is worth seeing in this log and not worth a red X every 15 minutes.
+          # is worth seeing in this log and not worth a red X every five
+          # minutes.
           echo "$body" | jq -e '.status == "ok" and .database == true' > /dev/null

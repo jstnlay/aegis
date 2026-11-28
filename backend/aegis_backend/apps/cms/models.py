@@ -3,8 +3,9 @@ CMS integration models.
 
 This app does NOT model CMS content natively — Announcements and
 Resources live in the self-hosted Strapi Community instance (Phase 7
-architecture decision). The only Django-side model is an idempotency /
-audit log for processed Strapi webhook deliveries.
+architecture decision). The Django-side models are an idempotency /
+audit log for processed Strapi webhook deliveries, and a last-known-good
+copy of the content the proxy has already read (see content_cache).
 
 Phase 9 adds LearningItem — a lightweight Django-side metadata /
 eligibility / recommendation layer that maps to Strapi resources
@@ -239,6 +240,32 @@ class StudentInteraction(TimestampedModel):
             f"{self.student} — {self.get_interaction_type_display()} "
             f"→ {self.learning_item}"
         )
+
+
+class CmsContentSnapshot(TimestampedModel):
+    """
+    The last successful CMS read, kept in Django's own database.
+
+    Only a copy of what Strapi already served, never an edit: Strapi stays the
+    content source of truth. It exists so the promise "the content is visible
+    every time" survives the case the cache cannot cover — a free Redis
+    instance loses its data whenever it restarts, and the first reader after a
+    redeploy would then meet a sleeping Strapi with nothing to fall back on.
+
+    `updated_at` (from TimestampedModel) dates the copy, so an operator can see
+    how stale a served fallback is.
+    """
+
+    key = models.CharField(max_length=255, unique=True, db_index=True)
+    payload = models.JSONField(default=list, blank=True)
+
+    class Meta:
+        verbose_name = "CMS content snapshot"
+        verbose_name_plural = "CMS content snapshots"
+        ordering = ["key"]
+
+    def __str__(self):
+        return f"{self.key} (updated {self.updated_at:%Y-%m-%d %H:%M})"
 
 
 class SystemSetting(TimestampedModel):
