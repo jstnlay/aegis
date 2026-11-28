@@ -1397,10 +1397,10 @@ export function AssessmentsPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     {/*
                       The deploy action is the real server endpoint. It 400s
-                      when the assessment is already published *or* has no
-                      questions, so the control is only offered for a draft
-                      that can actually be published — offering it on a
-                      question-less draft produced nothing but that 400 — and
+                      when the assessment is already published, has no
+                      questions, or is assigned to nobody, so the control is
+                      only offered for a draft that can actually be published —
+                      offering it otherwise produced nothing but that 400 — and
                       the server message is surfaced if it still refuses.
                     */}
                     {!assessment.is_published ? (
@@ -1412,16 +1412,21 @@ export function AssessmentsPage() {
                        * `aria-label` overrides the visible "Deploying…" text
                        * and that progress would otherwise be lost.
                        *
-                       * A draft with no questions cannot be deployed: the
-                       * button is disabled and the reason is stated in text,
-                       * not left to a failed request.
+                       * A draft with no questions, or one assigned to nobody,
+                       * cannot be deployed: the button is disabled and the
+                       * reason is stated in text, not left to a failed request
+                       * (TC-GUI-10, TC-GUI-11). The questions reason is named
+                       * first because a question-less draft can never deploy
+                       * however many students it names.
                        */
                       <>
                         <Button
                           type="button"
                           size="sm"
                           disabled={
-                            deploy.isPending || assessment.question_count === 0
+                            deploy.isPending ||
+                            assessment.question_count === 0 ||
+                            assessment.target_count === 0
                           }
                           aria-label={
                             deploy.isPending &&
@@ -1439,6 +1444,10 @@ export function AssessmentsPage() {
                         {assessment.question_count === 0 ? (
                           <p className="text-xs text-muted-foreground">
                             Add at least one question before deploying.
+                          </p>
+                        ) : assessment.target_count === 0 ? (
+                          <p className="text-xs text-muted-foreground">
+                            Assign at least one student before deploying.
                           </p>
                         ) : null}
                       </>

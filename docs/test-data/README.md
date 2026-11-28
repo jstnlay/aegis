@@ -42,6 +42,34 @@ it into the same flat rows a CSV produces, so both go through one validation
 path. One workbook is one section — SF9's summary band and SF2's month grid each
 hold a single class — so import both sections' files to reach 50 learners.
 
+### Faculty uploads are scoped row by row
+
+A faculty upload is checked against the caller, not the file. A grade row is
+stored only for a subject assignment whose teacher is the caller, and an
+attendance row only for a section the caller advises or teaches
+(`apps/data_import/importers/grades.py`, `attendance.py`). This is FR-012/FR-013
+inside the authorization boundary: a teacher must not be able to write a
+colleague's grades or another section's attendance, however valid the numbers
+are.
+
+The consequence for **TC-FAC-13** and **TC-FAC-15** is that the whole-school
+files do not fully store for a faculty account:
+
+- `faculty.qa` teaches Filipino, English and Edukasyon sa Pagpapakatao in Grade
+  8 Bonifacio and advises that section, so `grades-sf9-bonifacio.xlsx` stores
+  its 75 rows of 200 (3 learning areas of 8) and
+  `attendance-sf2-bonifacio.xlsm` stores all 125. Grade 9 Mabini is outside
+  that account's scope, so both of its files are refused wholesale.
+- Importing the same two sections as admin stores every row, which is why the
+  expected column of those cases reads "all rows": the file is valid, the
+  *uploader* decides how much of it is theirs.
+
+A refused row is not a silent drop. Each row keeps its own reason ("You are not
+authorized to import grades for this subject assignment." / "…record attendance
+for this section."), one click away in the job detail, and the job history shows
+the reason most of the failed rows share. To store a whole file in one upload,
+use an account whose scope covers it.
+
 **Grades workbook.** Each `TERM n SUMMARY` sheet carries one numbered row per
 learner (from row 15) and the learning-area band on row 12 from column K:
 

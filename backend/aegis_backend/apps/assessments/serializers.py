@@ -317,6 +317,7 @@ class AssessmentListSerializer(serializers.ModelSerializer):
     
     created_by_name = serializers.CharField(source="created_by.full_name", read_only=True)
     question_count = serializers.SerializerMethodField()
+    target_count = serializers.SerializerMethodField()
     
     class Meta:
         model = Assessment
@@ -335,6 +336,7 @@ class AssessmentListSerializer(serializers.ModelSerializer):
             "ai_generated",
             "review_status",
             "question_count",
+            "target_count",
             "created_at",
             "updated_at",
         )
@@ -346,6 +348,17 @@ class AssessmentListSerializer(serializers.ModelSerializer):
     def get_question_count(self, obj):
         """Return number of questions in the assessment."""
         return obj.questions.count()
+
+    def get_target_count(self, obj):
+        """
+        How many students or sections will receive this assessment.
+
+        `0` is the row the Cycle-5 log hit: a draft deployed to nobody appeared
+        under "none" and reached no student (TC-GUI-10, TC-GUI-11). The deploy
+        endpoint refuses that; this field lets the screen say so before the
+        counselor tries, the way `question_count` already does.
+        """
+        return obj.target_students.count() + obj.target_sections.count()
 
 
 class AssessmentResultSerializer(serializers.ModelSerializer):

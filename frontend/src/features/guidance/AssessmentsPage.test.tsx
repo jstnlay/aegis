@@ -79,6 +79,7 @@ const assessments = [
     published_at: "2025-01-20T00:00:00Z",
     deadline: null,
     question_count: 4,
+    target_count: 30,
     created_at: "2025-01-15T00:00:00Z",
     updated_at: "2025-01-20T00:00:00Z",
   },
@@ -95,6 +96,7 @@ const assessments = [
     published_at: null,
     deadline: null,
     question_count: 0,
+    target_count: 0,
     created_at: "2025-02-01T00:00:00Z",
     updated_at: "2025-02-01T00:00:00Z",
   },
@@ -111,6 +113,7 @@ const assessments = [
     published_at: "2025-01-05T00:00:00Z",
     deadline: "2025-03-01",
     question_count: 6,
+    target_count: 25,
     created_at: "2025-01-01T00:00:00Z",
     updated_at: "2025-01-05T00:00:00Z",
   },
@@ -187,7 +190,9 @@ async function openSelect(trigger: HTMLElement) {
  */
 function stubDraftWithQuestions() {
   const list = assessments.map((item) =>
-    item.id === "a-2" ? { ...item, question_count: 2 } : item
+    item.id === "a-2"
+      ? { ...item, question_count: 2, target_count: 1 }
+      : item
   )
   mockedFetchAllPages.mockImplementation(async (url: string) => {
     if (url.includes("/assessments/assessments/")) {
@@ -1108,6 +1113,46 @@ describe("assessment authoring", () => {
     expect(deployButton).toBeDisabled()
     expect(
       within(draft).getByText(/add at least one question before deploying/i)
+    ).toBeInTheDocument()
+
+    fireEvent.click(deployButton)
+    expect(mockedPost).not.toHaveBeenCalled()
+  })
+
+  it("holds deploy back on a draft assigned to nobody instead of inviting a 400", async () => {
+    // TC-GUI-10/11: a draft that has questions but names no student or section
+    // is refused by the server for the same reason, so the control is withheld
+    // and the reason is stated here rather than left to a failed request.
+    const list = assessments.map((item) =>
+      item.id === "a-2"
+        ? { ...item, question_count: 2, target_count: 0 }
+        : item
+    )
+    mockedFetchAllPages.mockImplementation(async (url: string) => {
+      if (url.includes("/assessments/assessments/")) {
+        return { count: list.length, results: list }
+      }
+      if (url.includes("/assessments/assessment-results/")) {
+        return { count: results.length, results }
+      }
+      if (url.includes("/assessments/assessment-questions/")) {
+        return { count: questions.length, results: questions }
+      }
+      return { count: 0, results: [] }
+    })
+
+    renderPage()
+    await screen.findByText("Behavior Review")
+
+    const draft = screen
+      .getByText("Behavior Review")
+      .closest("[data-assessment-id]") as HTMLElement
+    const deployButton = within(draft).getByRole("button", {
+      name: "Deploy Behavior Review",
+    })
+    expect(deployButton).toBeDisabled()
+    expect(
+      within(draft).getByText(/assign at least one student before deploying/i)
     ).toBeInTheDocument()
 
     fireEvent.click(deployButton)

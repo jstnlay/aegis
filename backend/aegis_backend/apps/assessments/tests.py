@@ -693,6 +693,9 @@ class AssessmentAPITests(AssessmentsTestBase):
             question_type="essay",
             order=1,
         )
+        # Deploying to nobody is refused before this point (TC-GUI-10/11), so
+        # the notification dispatch is what this test is about.
+        assessment.target_students.add(self.student_profile)
 
         self.client.force_authenticate(user=self.faculty_user)
         response = self.client.post(f"/api/v1/assessments/assessments/{assessment.id}/deploy/")
@@ -711,6 +714,48 @@ class AssessmentAPITests(AssessmentsTestBase):
         self.client.force_authenticate(user=self.faculty_user)
         response = self.client.post(f"/api/v1/assessments/assessments/{assessment.id}/deploy/")
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_cannot_deploy_an_assessment_that_targets_nobody(self):
+        """TC-GUI-10, TC-GUI-11: a deployment to no one is not a deployment."""
+        assessment = Assessment.objects.create(
+            title="Unowned Quiz",
+            assessment_type="academic",
+            created_by=self.faculty_user,
+            is_published=False,
+        )
+        AssessmentQuestion.objects.create(
+            assessment=assessment,
+            question_text="Question 1",
+            question_type="essay",
+            order=1,
+        )
+
+        self.client.force_authenticate(user=self.faculty_user)
+        response = self.client.post(f"/api/v1/assessments/assessments/{assessment.id}/deploy/")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("at least one student or section", response.data["detail"])
+        assessment.refresh_from_db()
+        self.assertFalse(assessment.is_published)
+
+    def test_can_deploy_an_assessment_that_targets_a_section(self):
+        """The gate is "somebody will receive it", not "a student was picked"."""
+        assessment = Assessment.objects.create(
+            title="Section Quiz",
+            assessment_type="academic",
+            created_by=self.faculty_user,
+            is_published=False,
+        )
+        AssessmentQuestion.objects.create(
+            assessment=assessment,
+            question_text="Question 1",
+            question_type="essay",
+            order=1,
+        )
+        assessment.target_sections.add(self.section)
+
+        self.client.force_authenticate(user=self.faculty_user)
+        response = self.client.post(f"/api/v1/assessments/assessments/{assessment.id}/deploy/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
 
     def test_non_creator_faculty_cannot_deploy_assessment(self):
         """Faculty cannot deploy another faculty member's assessment."""

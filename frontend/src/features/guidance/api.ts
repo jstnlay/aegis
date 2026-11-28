@@ -661,6 +661,8 @@ export interface GuidanceAssessment {
   published_at: string | null
   deadline: string | null
   question_count: number
+  /** Students or sections assigned to receive it; `0` blocks deployment. */
+  target_count: number
   created_at: string
   updated_at: string
 }

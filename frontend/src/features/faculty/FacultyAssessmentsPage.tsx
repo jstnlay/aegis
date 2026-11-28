@@ -1318,9 +1318,10 @@ export function FacultyAssessmentsPage() {
                         still contains the visible "Deploy" (WCAG 2.5.3). */}
                       {!assessment.is_published ? (
                         /*
-                         * The server 400s a draft without questions, so the
-                         * control is withheld until one exists and the reason is
-                         * stated in text instead of left to a failed request.
+                         * The server 400s a draft without questions, and one
+                         * assigned to nobody, so the control is withheld until
+                         * both are satisfied and the reason is stated in text
+                         * instead of left to a failed request.
                          *
                          * The same is true of the review gate: `deploy` refuses
                          * an AI draft that nobody has approved, so the button is
@@ -1333,6 +1334,7 @@ export function FacultyAssessmentsPage() {
                             disabled={
                               deploy.isPending ||
                               assessment.question_count === 0 ||
+                              assessment.target_count === 0 ||
                               blockedByReview
                             }
                             aria-label={
@@ -1351,6 +1353,10 @@ export function FacultyAssessmentsPage() {
                           {assessment.question_count === 0 ? (
                             <p className="text-xs text-muted-foreground">
                               Add at least one question before deploying.
+                            </p>
+                          ) : assessment.target_count === 0 ? (
+                            <p className="text-xs text-muted-foreground">
+                              Assign at least one student before deploying.
                             </p>
                           ) : null}
                           {blockedByReview ? (

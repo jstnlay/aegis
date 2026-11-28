@@ -15,6 +15,8 @@ outcome.  All outward error messages are hand-picked and never contain
 SQL, tracebacks, filesystem paths, or internal object reprs.
 """
 
+from collections import Counter
+
 from ..constants import ImportErrorCode, ImportType, JobStatus, RecordStatus
 
 
@@ -337,4 +339,32 @@ def recompute_job_counters(job, records):
         job.status = JobStatus.PARTIAL
     else:
         job.status = JobStatus.FAILED
+
+    # A partial or failed job whose rows each carry a reason still showed in the
+    # history as "75 of 400 · 325 failed" and nothing else, which the reader took
+    # for a slicing bug rather than the per-row refusals it was (TC-FAC-13,
+    # TC-FAC-15). The per-row messages stay where they are; this promotes the
+    # most common one to the job. A reason already on the job wins, because
+    # ``_fail_all`` writes the header rejection there before this runs.
+    if errors > 0 and not job.error_log:
+        job.error_log = [_dominant_row_error(records, errors)]
+
     job.save()
+
+
+def _dominant_row_error(records, errors):
+    """The reason most of this job's failed rows failed, as one job entry."""
+    counts = Counter(
+        record.error_message
+        for record in records
+        if record.status == RecordStatus.ERROR and record.error_message
+    )
+    if not counts:
+        return {
+            "code": ImportErrorCode.ROW_NOT_PROCESSED,
+            "message": "Some rows could not be processed.",
+        }
+    message, count = counts.most_common(1)[0]
+    if count < errors:
+        message = f"{message} ({count} of {errors} failed rows)"
+    return {"code": ImportErrorCode.ROW_NOT_PROCESSED, "message": message}

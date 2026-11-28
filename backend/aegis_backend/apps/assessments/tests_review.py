@@ -23,7 +23,7 @@ class ReviewGateTest(AssessmentsTestBase, TestCase):
         self.client.force_authenticate(user=self.faculty_user)
 
     def _draft(self, *, ai_generated=True, review_status="pending"):
-        return Assessment.objects.create(
+        assessment = Assessment.objects.create(
             title="Algebra review quiz",
             assessment_type=Assessment.AssessmentType.ACADEMIC,
             creator_role=Assessment.CreatorRole.FACULTY,
@@ -31,6 +31,11 @@ class ReviewGateTest(AssessmentsTestBase, TestCase):
             ai_generated=ai_generated,
             review_status=review_status,
         )
+        # A draft that targets nobody is refused at deploy (TC-GUI-10/11), so
+        # the review gate is what these tests are exercising; give the draft a
+        # student so deployment is refused for the reason under test.
+        assessment.target_students.add(self.student_profile)
+        return assessment
 
     # --- model ------------------------------------------------------------
 

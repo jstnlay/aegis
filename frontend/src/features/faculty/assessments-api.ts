@@ -42,6 +42,8 @@ export interface FacultyAssessment {
   published_at: string | null
   deadline: string | null
   question_count: number
+  /** Students or sections assigned to receive it; `0` blocks deployment. */
+  target_count: number
   /** True when the assessment was drafted by the assistant. */
   ai_generated: boolean
   /**

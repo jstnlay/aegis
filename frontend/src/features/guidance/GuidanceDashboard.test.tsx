@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { GuidanceDashboard } from "./GuidanceDashboard"
 import { useRiskAlerts } from "@/features/guidance/api"
+import { isRouteVisibleToRole } from "@/lib/navigation"
 import type { User } from "@/types/auth"
 
 vi.mock("@/features/auth/AuthContext", () => ({
@@ -221,6 +222,31 @@ describe("GuidanceDashboard", () => {
     // active_cases counts alerts (4), not distinct students — the copy must not
     // claim it counts students.
     expect(screen.getByText(/Open risk alerts/i)).toBeInTheDocument()
+  })
+
+  it("points every View All link at a registered guidance route", () => {
+    // TC-GUI-08: "View all" in the Risk Alerts card opened "Page not found".
+    // The links carried the /app/guidance/ prefix of the dashboard they sit on,
+    // while the pages are registered as its siblings (/app/risk-alerts and
+    // /app/consultations). Checking the hrefs against the navigation registry,
+    // not only against a literal, is what keeps a later rename honest.
+    renderWithClient()
+
+    const hrefs = screen
+      .getAllByRole("link", { name: /view all/i })
+      .map((link) => link.getAttribute("href"))
+
+    expect(hrefs).toEqual([
+      "/app/risk-alerts",
+      "/app/consultations",
+      "/app/consultations",
+    ])
+    for (const href of hrefs) {
+      expect(href).not.toBeNull()
+      expect(
+        isRouteVisibleToRole("guidance", (href as string).replace("/app/", ""))
+      ).toBe(true)
+    }
   })
 
   it("left-aligns the metric tiles like the reference stat cards", () => {

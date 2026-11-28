@@ -359,7 +359,7 @@ export function GuidanceDashboard() {
         <div className="guidance-dashboard-left space-y-4">
           <Card data-panel="notes">
             <CardHeader>
-              <PanelHeader title="Risk Alerts" to="/app/guidance/risk-alerts" />
+              <PanelHeader title="Risk Alerts" to="/app/risk-alerts" />
             </CardHeader>
             <CardContent className="space-y-4">
               {riskAlertsQuery.isLoading ? (
@@ -447,7 +447,7 @@ export function GuidanceDashboard() {
             <CardHeader>
               <PanelHeader
                 title="Upcoming Follow-ups"
-                to="/app/guidance/consultations"
+                to="/app/consultations"
               />
             </CardHeader>
             <CardContent>
@@ -532,7 +532,7 @@ export function GuidanceDashboard() {
             <CardHeader>
               <PanelHeader
                 title="Recent Consultations"
-                to="/app/guidance/consultations"
+                to="/app/consultations"
               />
             </CardHeader>
             <CardContent>

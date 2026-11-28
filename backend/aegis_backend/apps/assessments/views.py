@@ -226,6 +226,24 @@ class AssessmentViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # Validation gate: an assessment deployed to nobody is not deployed.
+        # Without this, a counselor who skipped the student picker published an
+        # assessment that appeared under "none" and reached no one
+        # (TC-GUI-10, TC-GUI-11).
+        if not (
+            assessment.target_students.exists()
+            or assessment.target_sections.exists()
+        ):
+            return Response(
+                {
+                    "detail": (
+                        "Assign the assessment to at least one student or "
+                        "section before deploying it."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         assessment.is_published = True
         assessment.save()
 
