@@ -1,60 +1,59 @@
-import { Crown, MessageCircle, Sparkles } from "lucide-react"
+import { Crown } from "lucide-react"
 
-/** School-supplied event feature, independent of the live CMS feed. */
-export function FeaturedAnnouncement() {
+import {
+  ANNOUNCEMENT_TYPE_LABELS,
+  type CmsAnnouncement,
+} from "@/features/admin/api"
+import { AnnouncementCover } from "@/features/cms/AnnouncementCover"
+import { CmsRichText } from "@/features/cms/CmsRichText"
+
+/**
+ * The newest school announcement, in the featured event-card layout.
+ *
+ * Everything on the card comes from the CMS feed, so the school edits it in
+ * the CMS rather than in code. The announcement list below skips whichever
+ * announcement is featured here, so the same item never shows twice.
+ */
+export function FeaturedAnnouncement({
+  announcement,
+  isPublic = true,
+}: {
+  announcement: CmsAnnouncement
+  /** True on the anonymous landing page. */
+  isPublic?: boolean
+}) {
   return (
-    <article className="landing-event" aria-labelledby="landing-event-title">
-      <div className="landing-event-media">
-        <a
-          href="/announcement%20pic.webp"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="landing-event-poster"
-          aria-label="View the full Mister & Miss HIS CARE 2027 poster"
-        >
-          <img
-            src="/announcement%20pic.webp"
-            alt="Mister & Miss HIS CARE 2027 event poster with a gold crown and silhouettes on a green background"
-            width={899}
-            height={506}
-            loading="lazy"
-            decoding="async"
-          />
-        </a>
-        <p className="landing-event-closing">
-          <Sparkles aria-hidden="true" className="size-4" />
-          <span>
-            Let us support and celebrate our learners as they take the
-            spotlight!{" "}
-          </span>
-        </p>
-      </div>
-      <div className="landing-event-copy">
-        <span className="landing-event-label">
-          <Crown aria-hidden="true" className="size-4" /> School event
-        </span>
-        <h3 id="landing-event-title">Mister &amp; Miss HIS CARE 2027!</h3>
-        <p>
-          <strong>The search is on!</strong> Get ready to witness confidence,
-          talent, intelligence, and grace as we celebrate the candidates of
-          Mister &amp; Miss HIS CARE 2027!
-        </p>
-        <p>
-          This is an opportunity for our learners to showcase their unique
-          qualities, build confidence, and create unforgettable memories as part
-          of the HIS CARE family.
-        </p>
-        <div className="landing-event-inquiry">
-          <MessageCircle aria-hidden="true" className="size-5" />
-          <div>
-            <h4>Event inquiries</h4>
-            <p>
-              For more details and inquiries, kindly look for{" "}
-              <strong>Ms. Anica Elain R. Banquil</strong> or coordinate with
-              your child&apos;s <strong>Class Adviser.</strong>
-            </p>
+    <article
+      className={
+        announcement.cover_image
+          ? "landing-event"
+          : "landing-event landing-event--copy-only"
+      }
+      aria-labelledby="landing-event-title"
+    >
+      {announcement.cover_image ? (
+        <div className="landing-event-media">
+          <div className="landing-event-poster">
+            <AnnouncementCover
+              documentId={announcement.document_id}
+              coverImage={announcement.cover_image}
+              isPublic={isPublic}
+              alt={`Cover image for ${announcement.title}`}
+            />
           </div>
         </div>
+      ) : null}
+      <div className="landing-event-copy">
+        <span className="landing-event-label">
+          <Crown aria-hidden="true" className="size-4" />
+          {ANNOUNCEMENT_TYPE_LABELS[announcement.announcement_type]}
+        </span>
+        <h3 id="landing-event-title">{announcement.title}</h3>
+        <CmsRichText
+          content={announcement.content}
+          documentId={announcement.document_id}
+          isPublic={isPublic}
+        />
       </div>
     </article>
   )

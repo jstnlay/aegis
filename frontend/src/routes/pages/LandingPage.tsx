@@ -578,6 +578,20 @@ function FeedLoading({ label }: { label: string }) {
 function AnnouncementsSection() {
   const query = usePublicAnnouncements()
   const items = query.data ?? []
+
+  // The newest announcement takes the feature slot; the rest keep the CMS
+  // order below it, so the featured one is never listed a second time.
+  const featured = items.reduce<(typeof items)[number] | null>(
+    (newest, item) =>
+      !newest || new Date(item.published_at) > new Date(newest.published_at)
+        ? item
+        : newest,
+    null
+  )
+  const updates = items.filter(
+    (item) => item.document_id !== featured?.document_id
+  )
+
   return (
     <section
       id="announcements"
@@ -592,7 +606,7 @@ function AnnouncementsSection() {
           Announcements
         </h2>
       </div>
-      <FeaturedAnnouncement />
+      {featured ? <FeaturedAnnouncement announcement={featured} isPublic /> : null}
       <div className="landing-announcement-updates">
         {query.isLoading ? (
           <FeedLoading label="Loading announcements" />
@@ -610,9 +624,9 @@ function AnnouncementsSection() {
             }}
             fetching={query.isFetching}
           />
-        ) : items.length > 0 ? (
+        ) : updates.length > 0 ? (
           <ul className="landing-feed-list">
-            {items.map((item) => (
+            {updates.map((item) => (
               <li key={item.document_id} className="landing-feed-item">
                 {item.cover_image ? (
                   <AnnouncementCover

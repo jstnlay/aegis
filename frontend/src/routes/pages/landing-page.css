@@ -641,6 +641,11 @@
   gap: clamp(24px, 4vw, 52px);
   padding: 20px 28px 28px;
 }
+/* An announcement with no cover image has nothing to put in the media
+   column, so the copy takes the full width. */
+.school-homepage .landing-event.landing-event--copy-only {
+  grid-template-columns: minmax(0, 1fr);
+}
 .landing-event-media {
   min-width: 0;
   padding: 0;

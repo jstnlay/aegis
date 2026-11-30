@@ -128,7 +128,7 @@ describe("homepage interactions", () => {
     }
   })
 
-  it("keeps the supplied event visible and offers a retry when the feeds fail", () => {
+  it("offers a retry when the feeds fail, with no announcement card", () => {
     const announcements = {
       ...empty(),
       isError: true,
@@ -144,15 +144,13 @@ describe("homepage interactions", () => {
     render(page())
     const news = within(screen.getByRole("region", { name: "Announcements" }))
     const files = within(screen.getByRole("region", { name: "Resources" }))
-    expect(
-      news.getByRole("heading", { name: "Mister & Miss HIS CARE 2027!" })
-    ).toBeInTheDocument()
     // The feed says it cannot reach the content service instead of reading as
     // "the school published nothing" - which is what the page's own FAQ
     // promises, and what an unreachable CMS used to look like here.
     expect(news.getByRole("alert")).toHaveTextContent(
       "Announcements are temporarily unavailable."
     )
+    expect(news.queryByRole("article")).not.toBeInTheDocument()
     expect(news.queryByText(/That's all for now/)).not.toBeInTheDocument()
     fireEvent.click(news.getByRole("button", { name: "Retry" }))
     expect(announcements.refetch).toHaveBeenCalledTimes(1)
@@ -161,22 +159,12 @@ describe("homepage interactions", () => {
     expect(screen.queryByText(/private upstream/)).not.toBeInTheDocument()
   })
 
-  it("keeps the supplied event visible when the live feeds are empty", () => {
+  it("shows only the end note when the live feeds are empty", () => {
     render(page())
+    const news = within(screen.getByRole("region", { name: "Announcements" }))
+    expect(news.queryByRole("article")).not.toBeInTheDocument()
     expect(
-      screen.getByRole("heading", { name: "Mister & Miss HIS CARE 2027!" })
-    ).toBeInTheDocument()
-    expect(screen.getByText("Ms. Anica Elain R. Banquil")).toBeInTheDocument()
-    expect(
-      screen.getByRole("img", {
-        name: /Mister & Miss HIS CARE 2027 event poster/,
-      })
-    ).toHaveAttribute("src", "/announcement%20pic.webp")
-    expect(
-      screen.queryByText("No announcements have been published yet.")
-    ).not.toBeInTheDocument()
-    expect(
-      screen.getByText(
+      news.getByText(
         "That's all for now. Check back for more school announcements."
       )
     ).toBeInTheDocument()
@@ -186,6 +174,46 @@ describe("homepage interactions", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
     expect(
       screen.queryByRole("button", { name: "Retry" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("features the newest announcement once and lists the rest below it", () => {
+    cms.announcements.mockReturnValue({
+      ...empty(),
+      data: [
+        {
+          document_id: "older",
+          title: "Older announcement",
+          content: "Older body text.",
+          announcement_type: "news",
+          published_at: "2026-09-01T00:00:00Z",
+        },
+        {
+          document_id: "newest",
+          title: "Newest announcement",
+          content: "Newest body text.",
+          announcement_type: "event",
+          published_at: "2026-11-01T00:00:00Z",
+        },
+      ],
+    })
+    render(page())
+
+    const news = within(screen.getByRole("region", { name: "Announcements" }))
+    // The newest one is the featured card, and it appears exactly once - the
+    // list below must not repeat it.
+    expect(
+      news.getAllByRole("heading", { name: "Newest announcement" })
+    ).toHaveLength(1)
+    expect(news.getByText("Newest body text.")).toBeInTheDocument()
+    expect(news.getByText("Event")).toBeInTheDocument()
+
+    const list = news.getByRole("list")
+    expect(
+      within(list).getByRole("heading", { name: "Older announcement" })
+    ).toBeInTheDocument()
+    expect(
+      within(list).queryByText("Newest announcement")
     ).not.toBeInTheDocument()
   })
 
