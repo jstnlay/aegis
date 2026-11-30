@@ -128,8 +128,9 @@ What each role can reach with the client data:
 | Admin | existing administrator account | all 97 learners, the import record |
 | Guidance | existing counselor account | all learners, case load |
 
-Attendance, counseling and Terms 2-3 stay on the synthetic data described
-below: the client workbooks carry none of them.
+Attendance is generated from the client roster -- see "Attendance samples"
+below. Counseling and Term 2-3 grades still come from the synthetic data the
+"What the workbooks do not carry" table lists.
 
 ### Against the deployed DEV/QA service
 
@@ -168,11 +169,40 @@ This is a one-time load. The Render build does not import the workbooks on
 purpose -- every deploy would hit the finalized-grade lock once the grades
 are published.
 
+## Attendance samples
+
+The ECR carries no daily marks, so `docs/client-datasets/` ships a generated
+sample: one SF2 file per client class and term, twelve in all.
+
+    attendance-sf2-client-grade-<level>-term-<number>.xlsm
+
+Each file carries one recorded school week for the class's whole roster, keyed
+by **LRN** (the same key the ECR import stores as `student_id`), so an upload
+lands on the imported learners. The weeks are the ones the QA files use:
+
+| Term | Week (Mon-Fri) |
+| --- | --- |
+| Term 1 | 2026-09-07 |
+| Term 2 | 2026-10-05 |
+| Term 3 | 2027-01-04 |
+
+The marks are drawn, not the school's: most learners are present, a few late or
+absent. The draw is keyed on the LRN and the term, so a re-run reproduces the
+files byte for byte. Regenerate with:
+
+```powershell
+python docs/client-datasets/generate_client_attendance.py
+```
+
+Upload them on the Import screen (type **Attendance**, the matching term) after
+the roster is imported. `apps/data_import/tests_client_ecr.py` imports all
+twelve and checks every row stores against the right learner and term.
+
 ## What the workbooks do not carry
 
 | Missing | Where the evidence lives instead |
 | --- | --- |
-| Daily attendance marks | `docs/test-data/attendance-sf2-*.xlsm` (the DepEd SF2 form) |
+| Daily attendance marks | generated from the client roster -- see "Attendance samples" below (the client workbooks carry none) |
 | Counseling sessions | `docs/test-data/guidance-import.xlsx` |
 | Term 2 and Term 3 grades | `docs/test-data/grades-sf9-terms-1-2-*.xlsx` |
 | Class timetable | not in the ECR; the schedule list is empty for these learners |

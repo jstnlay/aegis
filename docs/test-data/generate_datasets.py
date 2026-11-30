@@ -695,33 +695,40 @@ def write_sf9_workbook(path: Path, level_number: int, term_seeds: dict) -> int:
     return written
 
 
-def write_sf2_workbook(
-    path: Path,
-    level_number: int,
-    month: date = ATTENDANCE_MONTH,
-    seed_prefix: str = "attendance",
-) -> int:
+def sf2_cover(month: date, **overrides) -> dict:
     """
-    Fill a copy of the SF2 template for one section's recorded week.
+    The SF2 ``COVER`` fields: the QA defaults, then ``overrides``.
 
-    The school header goes on ``COVER`` (the sheet the form reads it from), the
-    day numbers on the date row, and each learner's marks in the day columns.
-    ``month`` is the Monday of the recorded week; ``seed_prefix`` selects the
-    draw so each term's week is its own.
+    ``section`` and ``grade_level`` have no default -- the caller supplies them
+    -- and ``month`` is the recorded week's month.  The client generator reuses
+    this to swap the school header while keeping the same form.
     """
-    first_index, section_name = _section_for_level(level_number)
+    values = {
+        key: value for key, _cell, value in SF2_COVER_ROWS if value is not None
+    }
+    values["month"] = month.strftime("%B")
+    values.update(overrides)
+    return values
+
+
+def fill_sf2(path: Path, cover: dict, month: date, learner_marks: list) -> int:
+    """
+    Fill a copy of the SF2 template and stamp it.
+
+    ``cover`` holds the ``COVER`` header fields keyed by name.  ``month`` is the
+    Monday of the recorded week, so the day numbers run from it across the week.
+    ``learner_marks`` is one ``(student_id, marks)`` per learner in roster order;
+    ``marks`` is a status per school day.  Returns the number of marks written.
+
+    The learner key goes in the name cell, which is what the SF2 reader takes as
+    ``student_id``: a school code for the QA files, an LRN for the client's.
+    """
     workbook = openpyxl.load_workbook(HERE / SF2_TEMPLATE, keep_vba=True)
     written = 0
     try:
-        cover = workbook["COVER"]
-        for key, cell, value in SF2_COVER_ROWS:
-            if value is None:
-                value = {
-                    "section": section_name,
-                    "grade_level": level_number,
-                    "month": month.strftime("%B"),
-                }[key]
-            cover[cell] = value
+        cover_sheet = workbook["COVER"]
+        for key, cell, _default in SF2_COVER_ROWS:
+            cover_sheet[cell] = cover[key]
 
         sheet = workbook["SF2-JHS"]
         # The shipped form carries a placeholder day number in every column.
@@ -733,14 +740,10 @@ def write_sf2_workbook(
                 month.day + offset if offset < ATTENDANCE_WEEKDAYS else None
             )
 
-        for index in range(STUDENTS_PER_SECTION):
+        for index, (student_id, marks) in enumerate(learner_marks):
             row = SF2_FIRST_LEARNER_ROW + index
-            sheet.cell(
-                row=row, column=SF2_NAME_COL
-            ).value = _student_code(first_index, index)
-            for offset, status in enumerate(
-                _learner_attendance(level_number, index, seed_prefix)
-            ):
+            sheet.cell(row=row, column=SF2_NAME_COL).value = student_id
+            for offset, status in enumerate(marks):
                 sheet.cell(
                     row=row, column=SF2_FIRST_DAY_COL + offset
                 ).value = _SF2_MARK_BY_STATUS[status]
@@ -751,6 +754,32 @@ def write_sf2_workbook(
     finally:
         workbook.close()
     return written
+
+
+def write_sf2_workbook(
+    path: Path,
+    level_number: int,
+    month: date = ATTENDANCE_MONTH,
+    seed_prefix: str = "attendance",
+) -> int:
+    """
+    Fill a copy of the SF2 template for one QA section's recorded week.
+
+    The school header goes on ``COVER`` (the sheet the form reads it from), the
+    day numbers on the date row, and each learner's marks in the day columns.
+    ``month`` is the Monday of the recorded week; ``seed_prefix`` selects the
+    draw so each term's week is its own.
+    """
+    first_index, section_name = _section_for_level(level_number)
+    cover = sf2_cover(month, section=section_name, grade_level=level_number)
+    learner_marks = [
+        (
+            _student_code(first_index, index),
+            _learner_attendance(level_number, index, seed_prefix),
+        )
+        for index in range(STUDENTS_PER_SECTION)
+    ]
+    return fill_sf2(path, cover, month, learner_marks)
 
 
 def main() -> None:

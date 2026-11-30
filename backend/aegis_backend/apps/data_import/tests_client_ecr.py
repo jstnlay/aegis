@@ -23,6 +23,7 @@ should fail here rather than import half of itself.
 """
 
 import os
+from datetime import date, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -32,7 +33,8 @@ from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
 from apps.accounts.models import StudentProfile, User
-from apps.academics.models import Grade, Section
+from apps.academics.models import AcademicTerm, Grade, Section
+from apps.attendance.models import AttendanceRecord
 from apps.data_import import deped_forms
 from apps.data_import.constants import JobStatus
 from apps.data_import.models import ImportJob
@@ -59,9 +61,25 @@ CLIENT_CLASSES = (
 TOTAL_ROSTER = 97
 TOTAL_GRADE_ROWS = 413
 
+#: The client attendance samples, generated from the same workbooks'
+#: rosters (``docs/client-datasets/generate_client_attendance.py``).  The ECR
+#: carries no daily marks, so these are the only attendance the client classes
+#: have.  One recorded school week per term, the same weeks the QA files use.
+CLIENT_ATTENDANCE_DIR = REPO_ROOT / "docs" / "client-datasets"
+ATTENDANCE_FILE = "attendance-sf2-client-grade-{level}-term-{number}.xlsm"
+ATTENDANCE_WEEKS = {
+    1: date(2026, 9, 7),
+    2: date(2026, 10, 5),
+    3: date(2027, 1, 4),
+}
+#: Learners per section on the INPUT DATA roster, the count the generator writes.
+CLIENT_ROSTERS = {7: 30, 8: 32, 9: 17, 10: 18}
+WEEKDAYS = 5
+
 _XLSX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 )
+_XLSM_CONTENT_TYPE = "application/vnd.ms-excel.sheet.macroEnabled.12"
 
 
 def _workbook(level):
@@ -223,20 +241,28 @@ class ClientEcrImportTest(TestCase):
 
     def _upload(self, level, import_type):
         """Upload one client workbook and let the request finish the job."""
+        return self._upload_file(_workbook(level), import_type)
+
+    def _upload_file(self, path, import_type, term=None):
+        """Upload any dataset file; ``term`` tags the rows as the form does."""
         from apps.data_import import views as views_module
 
-        name = CLIENT_WORKBOOKS[level]
         upload = SimpleUploadedFile(
-            name, _workbook(level).read_bytes(), content_type=_XLSX_CONTENT_TYPE
+            path.name,
+            path.read_bytes(),
+            content_type=(
+                _XLSM_CONTENT_TYPE if path.suffix == ".xlsm" else _XLSX_CONTENT_TYPE
+            ),
         )
+        payload = {"file": upload, "import_type": import_type}
+        if term is not None:
+            payload["term_id"] = str(term.pk)
         # A class's grade workbook is over the 200-row sync limit, and the
         # in-process worker deadlocks a TestCase's transaction.  The queued
         # path is covered by BackgroundImportTest in apps/data_import/tests.py.
         with mock.patch.object(views_module, "IMPORT_SYNC_ROW_LIMIT", 10_000):
             response = self.client.post(
-                "/api/v1/data-import/jobs/",
-                {"file": upload, "import_type": import_type},
-                format="multipart",
+                "/api/v1/data-import/jobs/", payload, format="multipart"
             )
         self.assertEqual(response.status_code, 201, response.data)
         job = ImportJob.objects.get(pk=response.data["id"])
@@ -424,3 +450,54 @@ class ClientEcrImportTest(TestCase):
         job = ImportJob.objects.get(pk=response.data["id"])
         self.assertEqual(job.status, JobStatus.FAILED)
         self.assertIn("attendance", job.error_log[0]["message"])
+
+    def test_the_client_attendance_samples_import_cleanly(self):
+        """
+        The generated SF2 samples give every client class a week per term.
+
+        The ECR workbooks carry no marks, so these samples are the client
+        classes' only attendance.  The roster goes first: an attendance row
+        resolves its learner through an active enrollment.
+        """
+        self._upload_all("students")
+        terms = {
+            name: AcademicTerm.objects.get(name=name, academic_year="2026-2027")
+            for name in ("Term 1", "Term 2", "Term 3")
+        }
+        per_term = sum(CLIENT_ROSTERS.values()) * WEEKDAYS
+
+        for number, term_name in ((1, "Term 1"), (2, "Term 2"), (3, "Term 3")):
+            jobs = [
+                self._upload_file(
+                    CLIENT_ATTENDANCE_DIR
+                    / ATTENDANCE_FILE.format(level=level, number=number),
+                    "attendance",
+                    terms[term_name],
+                )
+                for level in CLIENT_WORKBOOKS
+            ]
+            errors = [job.error_log for job in jobs]
+            self.assertEqual(
+                sum(job.processed_rows for job in jobs), per_term, errors
+            )
+            self.assertEqual(sum(job.error_rows for job in jobs), 0, errors)
+
+            monday = ATTENDANCE_WEEKS[number]
+            days = {monday + timedelta(days=offset) for offset in range(WEEKDAYS)}
+            stored = AttendanceRecord.objects.filter(
+                term=terms[term_name], date__in=days
+            )
+            self.assertEqual(stored.count(), per_term)
+            self.assertEqual({record.date for record in stored}, days)
+            # Every learner was keyed by their LRN, and every row found its
+            # section: 97 learners across the four client classes (two are
+            # both named Daniel, so the section id, not the name, is the key).
+            self.assertEqual(
+                stored.values("student_id").distinct().count(), TOTAL_ROSTER
+            )
+            self.assertEqual(stored.values("section_id").distinct().count(), 4)
+
+        # A named learner's week landed on that learner, in that class.
+        andaya = AttendanceRecord.objects.filter(student__student_id="136884180155")
+        self.assertEqual(andaya.count(), 3 * WEEKDAYS)
+        self.assertEqual({record.section.name for record in andaya}, {"Timothy"})
