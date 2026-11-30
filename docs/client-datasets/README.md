@@ -67,7 +67,8 @@ an active enrollment, and the roster import is what creates one. The command
 runs the same parser and the same importers the admin screen runs, so what it
 writes is what an upload of the same file writes. Uploading through the
 screen works too -- the workbooks are recognised by their sheets, so no
-worksheet has to be named.
+worksheet has to be named; pick the import type (the file carries several
+datasets) and, for a later term, set the header term to the file's term.
 
 Re-running is safe: an import updates the record it would otherwise
 duplicate.
@@ -128,9 +129,10 @@ What each role can reach with the client data:
 | Admin | existing administrator account | all 97 learners, the import record |
 | Guidance | existing counselor account | all learners, case load |
 
-Attendance is generated from the client roster -- see "Attendance samples"
-below. Counseling and Term 2-3 grades still come from the synthetic data the
-"What the workbooks do not carry" table lists.
+Attendance and Terms 2-3 grades are generated from the client roster and
+workbooks -- see "Attendance samples" and "Grade samples" below. Counseling
+still comes from the synthetic data the "What the workbooks do not carry" table
+lists.
 
 ### Showing the app's own email
 
@@ -234,13 +236,46 @@ Upload them on the Import screen (type **Attendance**, the matching term) after
 the roster is imported. `apps/data_import/tests_client_ecr.py` imports all
 twelve and checks every row stores against the right learner and term.
 
+## Grade samples (Terms 2 and 3)
+
+The ECR carries a summary for each term, but the September 2026 set fills Term 1
+only, so a Term 2 or Term 3 upload of the client classes would write nothing.
+`docs/client-datasets/` therefore ships a generated sample: two more workbooks
+per client class, eight in all.
+
+    grades-ecr-client-grade-<level>-term-<number>.xlsx    (number = 2 or 3)
+
+Each file is the school's own workbook with one term's `TERM n SUMMARY` filled
+and the other two cleared, so an upload of it writes that term and only that
+term: a Term 2 upload cannot re-write the client's real Term 1 grades. The
+roster, the section, the adviser, the form layout, the formulas and the drawings
+are the school's own bytes -- the sheets are edited inside the workbook file, so
+nothing else in it moves. Only the marks and the teacher's remark are written,
+and both are drawn, keyed on the LRN, the term and the learning area, so a
+re-run reproduces the files byte for byte. Regenerate with:
+
+```powershell
+python docs/client-datasets/generate_client_grades.py
+```
+
+Upload them as type **Grades** with the header term set to the file's term,
+after the roster is imported. Each file covers the learners the school's own
+summaries carry -- its male block, 53 of the 97 -- because that is the shape of
+the form the school sent. The other learners import from the same workbook's
+`INPUT DATA` sheet as learners with no mark, exactly as in Term 1. The same file
+also serves a type **Students** upload, since one workbook carries both
+datasets.
+
+`apps/data_import/tests_client_ecr.py` imports both generated terms and checks
+every row lands in its own term, with its remark, without touching Term 1.
+
 ## What the workbooks do not carry
 
 | Missing | Where the evidence lives instead |
 | --- | --- |
-| Daily attendance marks | generated from the client roster -- see "Attendance samples" below (the client workbooks carry none) |
+| Daily attendance marks | generated from the client roster -- see "Attendance samples" (the client workbooks carry none) |
 | Counseling sessions | `docs/test-data/guidance-import.xlsx` |
-| Term 2 and Term 3 grades | `docs/test-data/grades-sf9-terms-1-2-*.xlsx` |
+| Term 2 and Term 3 grades | generated from the client workbooks -- see "Grade samples" (the school's set stops at Term 1) |
 | Class timetable | not in the ECR; the schedule list is empty for these learners |
 | Learners below the passing mark | the synthetic QA cohort in `seed_qa_dataset` |
 
@@ -253,7 +288,8 @@ the teacher's remarks, not counseling sessions.
 These are facts about the file, not faults in it:
 
 * **Terms 2 and 3 are empty.** The school year is in progress; the summaries
-  carry Term 1 only.
+  carry Term 1 only. The generated samples fill those two terms -- see "Grade
+  samples" above.
 * **Only the male block reaches the summaries.** The `INPUT DATA` roster
   holds 97 learners; the term summaries carry the 53 who sit in the male
   block. The other 44 import as learners with no grade row.

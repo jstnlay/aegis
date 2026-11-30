@@ -475,7 +475,11 @@ class GradeEncodeSerializer(serializers.Serializer):
     grading_period = serializers.UUIDField()
     score = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, default=None)
     letter_grade = serializers.CharField(max_length=5, required=False, default=None, allow_blank=True)
-    remarks = serializers.CharField(max_length=255, required=False, default=None, allow_blank=True)
+    #: The same free text the model stores; the school's own remarks run past
+    #: 255 characters, so a tighter cap here would reject a legitimate encode.
+    remarks = serializers.CharField(
+        max_length=1000, required=False, default=None, allow_blank=True
+    )
 
     def validate_score(self, value):
         if value is not None and (value < 0 or value > 100):

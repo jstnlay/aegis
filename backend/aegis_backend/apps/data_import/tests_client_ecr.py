@@ -20,6 +20,12 @@ both are proved here:
 The file's own contents are asserted, not assumed: the row counts below are
 what the September 2026 workbooks hold, and a school file that changes shape
 should fail here rather than import half of itself.
+
+Two generated sample sets complete the client data, and both are imported here
+too: one SF2 attendance file per class and term
+(``generate_client_attendance.py``) and one grades workbook per class for Terms
+2 and 3 (``generate_client_grades.py``), since the school's own set stops at
+Term 1.
 """
 
 import os
@@ -29,6 +35,7 @@ from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.db.models import Q
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
 
@@ -75,6 +82,20 @@ ATTENDANCE_WEEKS = {
 #: Learners per section on the INPUT DATA roster, the count the generator writes.
 CLIENT_ROSTERS = {7: 30, 8: 32, 9: 17, 10: 18}
 WEEKDAYS = 5
+
+#: The generated Term 2 and Term 3 grade samples, written from the same
+#: workbooks by ``docs/client-datasets/generate_client_grades.py``.  The
+#: school's own set stops at Term 1, so these are what make the later terms
+#: demoable on the client classes.
+CLIENT_GRADES_FILE = "grades-ecr-client-grade-{level}-term-{number}.xlsx"
+GENERATED_TERMS = (2, 3)
+#: Learners each class's term summaries list: the male block only, the shape
+#: the school's own form has.  Eight learning areas per learner.
+SUMMARY_LEARNER_COUNTS = {7: 21, 8: 17, 9: 5, 10: 10}
+AREA_COUNT = 8
+GRADE_ROWS_PER_TERM = {
+    level: count * AREA_COUNT for level, count in SUMMARY_LEARNER_COUNTS.items()
+}
 
 _XLSX_CONTENT_TYPE = (
     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -197,6 +218,59 @@ class EcrReaderTest(SimpleTestCase):
         self.assertEqual(len(remarked), 166)
         self.assertIn("Nagpapakita", remarked[0]["remarks"])
 
+    def test_a_remark_sheet_laid_out_one_column_left_is_still_read(self):
+        """
+        Grades 9 and 10 name the learner in column A, not column B.
+
+        The reader located no remark for those two classes while it read the
+        name from a fixed column: the name cell it found held the remark, and
+        the term columns beside it were empty.
+        """
+        for level in (9, 10):
+            workbook = self._open(level)
+            _headers, rows = deped_forms.read(workbook, "grades")
+            workbook.close()
+
+            remarked = [row for row in rows if row.get("remarks")]
+            self.assertEqual(
+                len(remarked),
+                len(rows),
+                f"every graded row of GRADE-{level} carries the remark",
+            )
+            self.assertTrue(remarked[0]["remarks"].strip())
+
+    def test_the_generated_terms_carry_their_own_term_only(self):
+        """
+        The Term 2 and Term 3 samples hold one term each, with remarks.
+
+        A generated file is a copy of the school's workbook with the other two
+        summaries cleared: uploading the Term 2 file as a Term 2 job must not
+        touch the client's real Term 1 grades.
+        """
+        for level in CLIENT_WORKBOOKS:
+            for number in GENERATED_TERMS:
+                workbook = self._open_generated(level, number)
+                _headers, rows = deped_forms.read(workbook, "grades")
+                workbook.close()
+
+                self.assertEqual(
+                    len(rows),
+                    GRADE_ROWS_PER_TERM[level],
+                    f"GRADE-{level} term {number} row count",
+                )
+                self.assertEqual(
+                    {row["grading_period"] for row in rows}, {f"Term {number}"}
+                )
+                self.assertEqual(
+                    {row["section"] for row in rows},
+                    {f"Grade {level} - {CLIENT_CLASSES[level - 7][1]}"},
+                )
+                for row in rows:
+                    self.assertTrue(row["student_id"].isdigit())
+                    self.assertTrue(
+                        row.get("remarks"), "a generated grade carries a remark"
+                    )
+
     def test_a_workbook_with_no_marks_is_not_read_as_an_attendance_file(self):
         """The ECR carries no daily attendance marks; saying so beats 0 rows."""
         for level in CLIENT_WORKBOOKS:
@@ -220,6 +294,14 @@ class EcrReaderTest(SimpleTestCase):
         import openpyxl
 
         return openpyxl.load_workbook(_workbook(level), data_only=True)
+
+    def _open_generated(self, level, number):
+        import openpyxl
+
+        return openpyxl.load_workbook(
+            CLIENT_ATTENDANCE_DIR / CLIENT_GRADES_FILE.format(level=level, number=number),
+            data_only=True,
+        )
 
 
 class ClientEcrImportTest(TestCase):
@@ -501,3 +583,87 @@ class ClientEcrImportTest(TestCase):
         andaya = AttendanceRecord.objects.filter(student__student_id="136884180155")
         self.assertEqual(andaya.count(), 3 * WEEKDAYS)
         self.assertEqual({record.section.name for record in andaya}, {"Timothy"})
+
+    def test_the_generated_terms_import_into_their_own_term(self):
+        """
+        The Term 2 and Term 3 samples land in the term their file is for.
+
+        The client's own workbooks stop at Term 1, so these generated terms are
+        what makes the term filter and the analytics trend demoable on the
+        client classes.  They are the same workbooks' layout and roster, with
+        one summary written and the other two cleared.
+        """
+        terms = {
+            name: AcademicTerm.objects.get(name=name, academic_year="2026-2027")
+            for name in ("Term 1", "Term 2", "Term 3")
+        }
+
+        # The term selector: the header term the operator picks for each upload
+        # is what tags its rows.  Leaving it blank tags the active term (Term 2
+        # today), which would misfile the school's own Term 1 set.
+        self._upload_all("students")
+        self.assertEqual(
+            [
+                job.error_rows
+                for job in (
+                    self._upload_file(_workbook(level), "grades", terms["Term 1"])
+                    for level in CLIENT_WORKBOOKS
+                )
+            ],
+            [0, 0, 0, 0],
+        )
+
+        # Only the client classes: the QA seed writes grades of its own, in the
+        # same database and for the same terms.
+        client = Q()
+        for level, section, *_rest in CLIENT_CLASSES:
+            client |= Q(
+                subject_assignment__section__name=section,
+                subject_assignment__section__grade_level__level_number=level,
+            )
+        term_1_rows = Grade.objects.filter(client, term=terms["Term 1"]).count()
+        self.assertEqual(term_1_rows, TOTAL_GRADE_ROWS)
+
+        for number, term_name in ((2, "Term 2"), (3, "Term 3")):
+            jobs = [
+                self._upload_file(
+                    CLIENT_ATTENDANCE_DIR
+                    / CLIENT_GRADES_FILE.format(level=level, number=number),
+                    "grades",
+                    terms[term_name],
+                )
+                for level in CLIENT_WORKBOOKS
+            ]
+            errors = [job.error_log for job in jobs]
+            self.assertEqual(
+                [job.processed_rows for job in jobs],
+                [GRADE_ROWS_PER_TERM[level] for level in CLIENT_WORKBOOKS],
+                errors,
+            )
+            self.assertEqual(sum(job.error_rows for job in jobs), 0, errors)
+
+            stored = Grade.objects.filter(client, term=terms[term_name])
+            self.assertEqual(stored.count(), sum(GRADE_ROWS_PER_TERM.values()))
+            self.assertEqual(
+                set(stored.values_list("grading_period__name", flat=True)),
+                {term_name},
+                "the file's own term is the only grading period it writes",
+            )
+            self.assertFalse(
+                stored.filter(remarks__isnull=True).exists(),
+                "every imported row carries its term's remark",
+            )
+
+        # A later term does not re-write the client's real Term 1 grades.
+        self.assertEqual(
+            Grade.objects.filter(client, grading_period__name="Term 1").count(),
+            term_1_rows,
+        )
+        self.assertEqual(
+            set(
+                Grade.objects.filter(client).values_list(
+                    "grading_period__name", flat=True
+                )
+            ),
+            {"Term 1", "Term 2", "Term 3"},
+        )

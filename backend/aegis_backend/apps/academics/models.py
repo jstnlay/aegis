@@ -307,7 +307,11 @@ class Grade(TimestampedModel):
         help_text="Score from 0 to 100",
     )
     letter_grade = models.CharField(max_length=5, blank=True, null=True)
-    remarks = models.CharField(max_length=255, blank=True, null=True)
+    #: The teacher's remark for this learner and grading period.  Free text: the
+    #: school's own remarks on its Electronic Class Record run past 255
+    #: characters, so a bounded column rejected whole rows of an otherwise
+    #: valid import.
+    remarks = models.TextField(blank=True, null=True)
     encoded_by = models.ForeignKey(
         "accounts.FacultyProfile", on_delete=models.PROTECT, related_name="encoded_grades"
     )

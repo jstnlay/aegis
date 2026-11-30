@@ -118,8 +118,8 @@ function StatusBadge({ status }: { status: GradeStatus }) {
  *
  * The backend `Grade` row is unique per (student, subject assignment, grading
  * period) and carries no activity column, so the type is stored as a
- * `"[Type] rest"` prefix on `remarks` (max 255 chars) — an interim convention
- * until a dedicated grade-activity model exists. `parseActivityRemarks`
+ * `"[Type] rest"` prefix on `remarks` — an interim convention until a
+ * dedicated grade-activity model exists. `parseActivityRemarks`
  * reverses it; remarks without the prefix report no activity rather than a
  * guess.
  */

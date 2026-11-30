@@ -162,11 +162,15 @@ ECR_ROSTER_MAX_COLUMN = 19
 ECR_SCHOOL_YEAR_CELL = (18, 6)
 ECR_GRADE_LEVEL_CELL = (27, 6)
 ECR_SECTION_CELL = (28, 6)
-#: ``COMMENT`` sheet: the learner's name, then one column per term.
+#: ``COMMENT`` sheet: the learner's name, then one column per term.  The fixed
+#: positions below are the fallback for a sheet with no header row; the reader
+#: normally locates them by the :data:`ECR_COMMENT_HEADER` cell, because the
+#: school's Grade 9 and Grade 10 workbooks lay the columns out one to the left.
+ECR_COMMENT_HEADER = "NAME OF STUDENT"
 ECR_COMMENT_NAME_COLUMN = 2
 ECR_COMMENT_FIRST_ROW = 3
 ECR_COMMENT_TERM_COLUMNS = {"Term 1": 3, "Term 2": 4, "Term 3": 5}
-#: The COMMENT sheet's last column (Term 3).
+#: The COMMENT sheet's last column the reader looks at (Term 3's column).
 ECR_COMMENT_MAX_COLUMN = 5
 #: The ECR has no email column and a learner account needs one.  The LRN is
 #: unique across the roster, so the address is derived from it and never
@@ -636,19 +640,55 @@ def read_ecr(workbook, import_type):
     )
 
 
+def _ecr_comment_layout(snapshot):
+    """
+    ``(first learner row, name column, {grading period: column})``, or ``None``.
+
+    The header cell :data:`ECR_COMMENT_HEADER` and the ``TERM n`` cells beside
+    it say where the columns are.  Grade 7 and Grade 8 put the name in column B
+    with the three term columns after it; Grade 9 and Grade 10 put it in column
+    A, one column to the left, so the fixed positions the reader once assumed
+    read a remark as a name and imported no remark at all for those two classes.
+    """
+    for row in sorted(snapshot):
+        headers = {
+            _text(value).upper(): column for column, value in snapshot[row].items()
+        }
+        if ECR_COMMENT_HEADER not in headers:
+            continue
+        terms = {
+            period: headers[period.upper()]
+            for period in ECR_COMMENT_TERM_COLUMNS
+            if period.upper() in headers
+        }
+        if terms:
+            return row + 1, headers[ECR_COMMENT_HEADER], terms
+    return None
+
+
 def _ecr_remarks(workbook):
     """``{learner name: {grading period: remark}}`` from the COMMENT sheet."""
     if ECR_COMMENT_SHEET not in workbook.sheetnames:
         return {}
     sheet = workbook[ECR_COMMENT_SHEET]
     snapshot = _sheet_snapshot(sheet, ECR_COMMENT_MAX_COLUMN)
+
+    layout = _ecr_comment_layout(snapshot)
+    if layout is None:
+        # A sheet without its header row keeps reading at the fixed positions.
+        first_row = ECR_COMMENT_FIRST_ROW
+        name_column = ECR_COMMENT_NAME_COLUMN
+        term_columns = ECR_COMMENT_TERM_COLUMNS
+    else:
+        first_row, name_column, term_columns = layout
+
     remarks = {}
-    for row in range(ECR_COMMENT_FIRST_ROW, max(snapshot, default=0) + 1):
+    for row in range(first_row, max(snapshot, default=0) + 1):
         values = snapshot.get(row, {})
-        name = _text(values.get(ECR_COMMENT_NAME_COLUMN))
+        name = _text(values.get(name_column))
         if not name:
             continue
-        for period, column in ECR_COMMENT_TERM_COLUMNS.items():
+        for period, column in term_columns.items():
             remark = _text(values.get(column))
             if remark:
                 remarks.setdefault(_key(name), {})[period] = remark
