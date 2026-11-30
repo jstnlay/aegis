@@ -253,6 +253,24 @@ RQ_QUEUES = (
 )
 
 # ---------------------------------------------------------------------------
+# Client-school seeding
+# ---------------------------------------------------------------------------
+#
+# The client's Electronic Class Record workbooks name four classes that the QA
+# seed does not have, and an import resolves its section and subject assignment
+# against the database rather than inventing them, so the structure has to be
+# present before the first upload.  The deploy's own `migrate` step writes it
+# (academics/0008_seed_client_school), because the build never runs
+# `provision_client_school` (a shell on the host).
+#
+# The test suite turns this off: its fixtures assert counts over an empty
+# academic database ("FacultyProfile.objects.count() == 0"), and a client
+# school present in every test database would make those counts say something
+# else.  The migration itself is still exercised -- tests_client_school.py
+# calls its seeding function directly.
+SEED_CLIENT_SCHOOL = True
+
+# ---------------------------------------------------------------------------
 # Custom User Model
 # ---------------------------------------------------------------------------
 

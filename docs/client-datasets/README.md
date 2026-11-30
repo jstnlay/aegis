@@ -44,17 +44,22 @@ the tests are `backend/aegis_backend/apps/data_import/tests_client_ecr.py`.
 ## Loading them
 
 The school needs the classes to exist before the first upload, because a
-grade resolves its section and subject assignment against the database:
+grade resolves its section and subject assignment against the database. The
+deploy's `manage.py migrate` step creates them
+(`apps/academics/migrations/0008_seed_client_school.py`): the four sections,
+the adviser of each class (the names the workbooks carry), the academic year
+with its three grading periods, and one subject assignment per learning area
+per section. It is idempotent and writes no learner record. Nothing has to be
+run by hand.
+
+On a database that has not run this project's build -- a local one, or the
+Supabase instance reached directly -- the same structure comes from the
+command that mirrors the migration:
 
 ```powershell
 cd backend/aegis_backend
 python manage.py provision_client_school
 ```
-
-That creates the four sections, the adviser of each class (the names are the
-ones the workbooks carry), the academic year with its three grading periods,
-and one subject assignment per learning area per section. It is idempotent
-and writes no learner record.
 
 Then load the workbooks:
 
@@ -190,15 +195,16 @@ $env:DATABASE_HOST = "aws-0-ap-southeast-1.pooler.supabase.com"
 $env:DATABASE_USER = "postgres.<project-ref>"
 $env:DATABASE_PASSWORD = "<password>"
 
-python manage.py provision_client_school
+python manage.py migrate
 python manage.py import_client_datasets
 python manage.py provision_client_access --finalize-grades --output C:\temp\client-credentials.csv
 python manage.py run_risk_computation
 ```
 
 Environment variables win over `.env`, so the local database is not
-touched. Keep the order: the school structure first, the roster before the
-grades, credentials and publication last. Do not re-run
+touched. Keep the order: the school structure first (the deployed service
+already built it, so `migrate` is only a no-op safety net here), the roster
+before the grades, credentials and publication last. Do not re-run
 `import_client_datasets` after `--finalize-grades`: the importer refuses to
 overwrite a finalized grade, so the second import reports those rows as
 errors.

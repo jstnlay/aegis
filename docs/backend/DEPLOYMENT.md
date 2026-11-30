@@ -53,7 +53,15 @@ The variable must be set on the service or the build fails.
 
 `seed_qa_dataset` and `train_risk_model` stay out of the build: they write a
 synthetic school into the database, so they must only run by hand on a DEV/QA
-environment. `run_risk_computation` runs in the build because this deployment
+environment. The client school's own structure -- its four classes, their
+advisers and one subject assignment per learning area -- is different: an ECR
+import resolves a section and a subject assignment against the database and
+never invents one, so it is configuration that must exist before the first
+upload. Migration `academics/0008_seed_client_school` writes it during every
+deploy's `migrate`, so no command or shell is needed;
+`provision_client_school` remains the way to apply the same structure by hand
+on a database that has not run this build. `run_risk_computation` runs in the
+build because this deployment
 has no cron service to run it nightly (Phase 5 of `docs/WEB_APP_PLAN.md`; see
 *Background work* for what that tradeoff costs and how to undo it). It exits 0
 with a message when there is no trained model or no completed grading period, so

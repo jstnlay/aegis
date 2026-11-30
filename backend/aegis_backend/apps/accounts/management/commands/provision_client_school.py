@@ -13,6 +13,12 @@ grades and their remarks arrive through the import pipeline, which is the
 path the school will use.  It is idempotent -- running it twice changes
 nothing -- and it never writes a learner record.
 
+A deployed service does not need this command: ``academics`` migration
+``0008_seed_client_school`` writes the same structure during the build's
+``migrate`` step, so the classes exist before the first upload on their own.
+Keep the two in step -- this command is the interactive way to (re)apply it
+on a database that has not run the deployed build.
+
 What it writes
 --------------
 * the academic year, its three grading periods, the three global academic terms

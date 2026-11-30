@@ -118,6 +118,19 @@ RQ_QUEUES = {}
 
 
 # ---------------------------------------------------------------------------
+# No client school in the test database
+# ---------------------------------------------------------------------------
+#
+# The deployed build seeds the client school's sections and advisers from
+# ``academics/0008_seed_client_school`` (see ``SEED_CLIENT_SCHOOL`` in
+# base.py).  The suite turns it off: its fixtures count over an empty academic
+# database, and those counts are about the code under test, not about the
+# client.  ``apps/academics/tests_client_school.py`` calls the migration's
+# seeding function directly, so the seeding logic is still covered.
+SEED_CLIENT_SCHOOL = False
+
+
+# ---------------------------------------------------------------------------
 # Test-only password hasher
 # ---------------------------------------------------------------------------
 #
