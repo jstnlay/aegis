@@ -24,17 +24,29 @@ configured password validators.  Nothing is printed: the credentials are
 written to a CSV file that the operator hands out and deletes.  Running the
 command again rotates every password and keeps one parent per learner.
 
+With ``--email-base`` the command also points every prepared account at a real
+mailbox, so the app's own email (notifications, password resets, invitations,
+risk alerts) can be shown working end to end.  Each account gets a Gmail
+plus-address of the one base -- ``base+student-<LRN>@gmail.com`` and so on --
+so one inbox receives every role's mail.  The original addresses are saved next
+to the CSV, and ``--restore-emails`` puts them back.  The learner's
+``student_id`` (LRN) never changes, so grades, attendance and risk still
+resolve to the right learner while redirected.
+
 This is a test-prep command, not a provisioning step: it clears the forced
 initial-password change and makes the accounts sign-in ready.  Do not run it
-against a production cohort.
+against a production cohort.  Do not leave the redirect in place after a demo.
 
 Usage:
     python manage.py provision_client_access
     python manage.py provision_client_access --finalize-grades
     python manage.py provision_client_access --output C:\\temp\\client.csv
+    python manage.py provision_client_access --email-base school@gmail.com
+    python manage.py provision_client_access --restore-emails
 """
 
 import csv
+import json
 import secrets
 from pathlib import Path
 
@@ -67,6 +79,19 @@ DEFAULT_OUTPUT = "client-credentials.csv"
 CSV_HEADERS = ("role", "name", "email", "password", "section", "student_id")
 
 
+def plus_address(base, tag):
+    """``local+tag@domain`` for one account, from the operator's one inbox."""
+    local, sep, domain = base.partition("@")
+    if not sep or not local or not domain:
+        raise CommandError(f"--email-base {base!r} is not an email address.")
+    return f"{local}+{tag}@{domain}"
+
+
+def as_tag(value):
+    """A plus-tag Gmail accepts: letters and digits only, lowercased."""
+    return "".join(ch for ch in value if ch.isalnum()).lower()
+
+
 class Command(BaseCommand):
     help = (
         "Set usable test credentials on the client school's existing learner "
@@ -91,9 +116,40 @@ class Command(BaseCommand):
                 "normal admin finalize action; use it for a test deployment."
             ),
         )
+        parser.add_argument(
+            "--email-base",
+            default="",
+            help=(
+                "Point every prepared account at this real inbox, plus-"
+                "addressed per account (base+student-<LRN>@..., base+parent-"
+                "<LRN>@..., base+faculty-<name>@...), so the app's email can be "
+                "shown working. The originals are saved next to the CSV."
+            ),
+        )
+        parser.add_argument(
+            "--restore-emails",
+            action="store_true",
+            help=(
+                "Put the saved original addresses back and remove the backup. "
+                "Use after the demo; nothing else is changed."
+            ),
+        )
 
     def handle(self, *args, **options):
         User = get_user_model()
+
+        # The backup lives beside the CSV, so `--restore-emails` needs the same
+        # `--output` the redirect was run with.
+        self._email_base = options["email_base"]
+        output = Path(options["output"])
+        self._backup_path = output.with_name(output.stem + ".emails.json")
+
+        if options["restore_emails"]:
+            self._restore_emails(required=True)
+            return
+
+        self._redirects = self._load_backup()
+
         sections = self._client_sections()
         students = list(
             StudentProfile.objects.filter(section__in=sections)
@@ -120,6 +176,13 @@ class Command(BaseCommand):
                         "`python manage.py provision_client_school` first."
                     )
                 password = self._assign(adviser.user)
+                # The tag comes from the section, not the address: an address
+                # the command has already rewritten must not feed the next tag.
+                self._redirect(
+                    adviser.user,
+                    f"faculty-{section.grade_level.level_number}"
+                    f"-{as_tag(section.name)}",
+                )
                 rows.append(
                     self._row(
                         "faculty",
@@ -132,6 +195,9 @@ class Command(BaseCommand):
 
             for student in students:
                 password = self._assign(student.user)
+                self._redirect(
+                    student.user, f"student-{as_tag(student.student_id)}"
+                )
                 rows.append(
                     self._row(
                         "student",
@@ -144,6 +210,9 @@ class Command(BaseCommand):
 
             for student in students:
                 parent_user, password = self._ensure_parent(User, student)
+                self._redirect(
+                    parent_user, f"parent-{as_tag(student.student_id)}"
+                )
                 rows.append(
                     self._row(
                         "parent",
@@ -163,12 +232,20 @@ class Command(BaseCommand):
                 )
 
         path = self._write(options["output"], rows)
+        if self._email_base and self._redirects:
+            self._write_backup()
         faculty = sum(1 for row in rows if row["role"] == "faculty")
         self.stdout.write(
             f"Wrote {len(rows)} credentials "
             f"({len(students)} students, {len(students)} parents, {faculty} faculty) "
             f"to {path}."
         )
+        if self._email_base and self._redirects:
+            self.stdout.write(
+                f"Redirected {len(self._redirects)} account(s) to "
+                f"{self._email_base} (+tags). Originals saved to "
+                f"{self._backup_path}; restore with --restore-emails."
+            )
         self.stdout.write(
             "The file contains plaintext passwords: hand it out, then delete it."
         )
@@ -228,22 +305,39 @@ class Command(BaseCommand):
 
     def _ensure_parent(self, User, student):
         """One parent login per learner, linked to that learner."""
-        email = f"parent.{student.student_id}@{PARENT_EMAIL_DOMAIN}"
-        user = User.objects.filter(email=email).first()
-        if user is None:
-            user = User.objects.create(
-                email=email,
-                username="",
-                first_name=f"Parent of {student.user.first_name}".strip(),
-                last_name=student.user.last_name,
-                role=User.Role.PARENT,
-                is_active=True,
-            )
-        elif user.role != User.Role.PARENT:
-            raise CommandError(
-                f"{email} already exists with role '{user.role}'; expected "
-                "a parent account. Refusing to change an existing role."
-            )
+        # The link is the durable identity. The email may have been rewritten
+        # to the demo inbox, so it can no longer be the lookup key: matching on
+        # it would create a second parent on every redirect run.
+        link = (
+            ParentStudentLink.objects.filter(student=student)
+            .select_related("parent__user")
+            .first()
+        )
+        if link is not None:
+            user = link.parent.user
+            if user.role != User.Role.PARENT:
+                raise CommandError(
+                    f"The account linked to learner {student.student_id} has "
+                    f"role '{user.role}'; expected a parent account. Refusing "
+                    "to change an existing role."
+                )
+        else:
+            email = f"parent.{student.student_id}@{PARENT_EMAIL_DOMAIN}"
+            user = User.objects.filter(email=email).first()
+            if user is None:
+                user = User.objects.create(
+                    email=email,
+                    username="",
+                    first_name=f"Parent of {student.user.first_name}".strip(),
+                    last_name=student.user.last_name,
+                    role=User.Role.PARENT,
+                    is_active=True,
+                )
+            elif user.role != User.Role.PARENT:
+                raise CommandError(
+                    f"{email} already exists with role '{user.role}'; expected "
+                    "a parent account. Refusing to change an existing role."
+                )
 
         password = self._assign(user)
         profile, _created = ParentProfile.objects.get_or_create(
@@ -258,6 +352,69 @@ class Command(BaseCommand):
             defaults={"is_primary": True},
         )
         return user, password
+
+    # ------------------------------------------------------------------
+    # Demo email redirect
+    # ------------------------------------------------------------------
+
+    def _redirect(self, user, tag):
+        """
+        Point one account at the operator's real inbox, plus-addressed.
+
+        No-op unless ``--email-base`` was given. The original address is
+        recorded once -- the first redirect's value -- so a later
+        ``--restore-emails`` puts the school's own address back even after
+        several redirect runs.
+        """
+        if not self._email_base:
+            return
+        self._redirects.setdefault(str(user.pk), user.email)
+        user.email = plus_address(self._email_base, tag)
+        user.save(update_fields=["email", "updated_at"])
+
+    def _load_backup(self):
+        """The originals from a previous redirect, or nothing."""
+        if not self._backup_path.exists():
+            return {}
+        try:
+            data = json.loads(self._backup_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise CommandError(
+                f"The email backup at {self._backup_path} is not readable "
+                "JSON. Fix or remove it before rerunning."
+            )
+        return data.get("emails", {})
+
+    def _write_backup(self):
+        payload = {"base": self._email_base, "emails": self._redirects}
+        self._backup_path.write_text(
+            json.dumps(payload, indent=2), encoding="utf-8"
+        )
+
+    def _restore_emails(self, required):
+        """Put the saved original addresses back and remove the backup."""
+        if not self._backup_path.exists():
+            if required:
+                raise CommandError(
+                    f"No email backup at {self._backup_path}; nothing to "
+                    "restore. Pass the same --output the redirect used."
+                )
+            return
+        data = json.loads(self._backup_path.read_text(encoding="utf-8"))
+        User = get_user_model()
+        restored = 0
+        with transaction.atomic():
+            for user_id, original in data.get("emails", {}).items():
+                user = User.objects.filter(pk=user_id).first()
+                if user is None or user.email == original:
+                    continue
+                user.email = original
+                user.save(update_fields=["email", "updated_at"])
+                restored += 1
+        self._backup_path.unlink()
+        self.stdout.write(
+            f"Restored {restored} email address(es) from {self._backup_path}."
+        )
 
     # ------------------------------------------------------------------
     # Credentials

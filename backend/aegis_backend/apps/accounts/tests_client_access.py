@@ -200,6 +200,119 @@ class ClientCredentialTest(ClientAccessTestCase):
         self.assertIn("import_client_datasets", str(caught.exception))
 
 
+class RedirectEmailTest(ClientAccessTestCase):
+    """
+    ``--email-base`` points the prepared accounts at a real inbox.
+
+    This is what lets a demo show the app's own mail -- notifications, password
+    resets, at-risk alerts -- actually arrive. One base address, one plus-tag
+    per account. The originals are kept so the school's own addresses can be
+    put back with ``--restore-emails``.
+    """
+
+    BASE = "demo@example.com"
+
+    def run_to(self, tmp, **options):
+        path = Path(tmp) / "credentials.csv"
+        out = io.StringIO()
+        call_command(
+            "provision_client_access",
+            output=str(path),
+            stdout=out,
+            **options,
+        )
+        return path, out.getvalue()
+
+    def backup_of(self, path):
+        return path.with_name(path.stem + ".emails.json")
+
+    def test_it_points_every_account_at_the_operators_inbox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, _out = self.run_to(tmp, email_base=self.BASE)
+
+            first = self.students[0]
+            self.assertEqual(
+                User.objects.get(pk=first.user_id).email,
+                f"demo+student-{first.student_id}@example.com",
+            )
+            parent = ParentStudentLink.objects.get(student=first).parent.user
+            self.assertEqual(
+                parent.email, f"demo+parent-{first.student_id}@example.com"
+            )
+            adviser = User.objects.get(pk=self.section.adviser.user_id)
+            self.assertEqual(
+                adviser.email, "demo+faculty-7-timothy@example.com"
+            )
+            self.assertTrue(self.backup_of(path).exists())
+
+    def test_the_csv_names_the_inbox_the_operator_will_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, _out = self.run_to(tmp, email_base=self.BASE)
+
+            with path.open(encoding="utf-8-sig") as handle:
+                rows = list(csv.DictReader(handle))
+            emails = {row["email"] for row in rows}
+
+            self.assertIn("demo+student-136884180155@example.com", emails)
+            self.assertIn("demo+parent-136884180155@example.com", emails)
+            self.assertIn("demo+faculty-7-timothy@example.com", emails)
+            # The learner's own LRN is untouched by the redirect.
+            self.assertEqual(
+                {row["student_id"] for row in rows if row["role"] == "student"},
+                {lrn for _first, _last, lrn in LEARNERS},
+            )
+
+    def test_a_second_redirect_run_keeps_one_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.run_to(tmp, email_base=self.BASE)
+            self.run_to(tmp, email_base=self.BASE)
+
+            self.assertEqual(
+                ParentStudentLink.objects.count(), len(self.students)
+            )
+            self.assertEqual(
+                User.objects.get(pk=self.students[0].user_id).email,
+                "demo+student-136884180155@example.com",
+            )
+            # The adviser tag is stable: a second run must not compound it.
+            self.assertEqual(
+                User.objects.get(pk=self.section.adviser.user_id).email,
+                "demo+faculty-7-timothy@example.com",
+            )
+
+    def test_restore_puts_the_school_addresses_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path, _out = self.run_to(tmp, email_base=self.BASE)
+
+            _path, out = self.run_to(tmp, restore_emails=True)
+
+            self.assertIn("Restored", out)
+            self.assertFalse(self.backup_of(path).exists())
+            for profile in self.students:
+                profile.user.refresh_from_db()
+                self.assertEqual(
+                    profile.user.email, f"{profile.student_id}@students.aegis.local"
+                )
+                parent = ParentStudentLink.objects.get(
+                    student=profile
+                ).parent.user
+                self.assertEqual(
+                    parent.email,
+                    f"parent.{profile.student_id}@parents.aegis.local",
+                )
+            self.assertEqual(
+                User.objects.get(pk=self.section.adviser.user_id).email,
+                ADVISER_EMAIL,
+            )
+
+    def test_restore_without_a_backup_refuses(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(CommandError) as caught:
+                self.run_to(tmp, restore_emails=True)
+
+        self.assertIn("nothing to restore", str(caught.exception))
+
+
 class GradePublicationTest(ClientAccessTestCase):
     def _draft_grade(self):
         academic_year = AcademicYear.objects.get(name="2026-2027")

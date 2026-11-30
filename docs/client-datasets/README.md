@@ -132,6 +132,42 @@ Attendance is generated from the client roster -- see "Attendance samples"
 below. Counseling and Term 2-3 grades still come from the synthetic data the
 "What the workbooks do not carry" table lists.
 
+### Showing the app's own email
+
+Every address above is on `aegis.local`, a domain with no mailbox, so a
+notification, password reset, invitation or at-risk alert sent to one goes
+nowhere. To demonstrate that mail actually arrives -- on the client's *own*
+learners, not the QA cohort -- point the prepared accounts at one real inbox
+the operator controls:
+
+```powershell
+python manage.py provision_client_access --email-base school@gmail.com
+```
+
+Each account gets a Gmail plus-address of that base, so the one inbox receives
+every role:
+
+| Account | Address |
+| --- | --- |
+| Student | `school+student-<LRN>@gmail.com` |
+| Parent | `school+parent-<LRN>@gmail.com` |
+| Adviser | `school+faculty-<grade>-<section>@gmail.com` |
+
+The `student_id` (LRN) the learner is keyed by never changes, so grades,
+attendance and risk still resolve to the right learner while redirected. The
+originals are saved beside the CSV (`client-credentials.emails.json`) and put
+back after the demo:
+
+```powershell
+python manage.py provision_client_access --restore-emails
+```
+
+Delivery also needs a sender configured on the Render `aegis` service: a
+provider key (`BREVO_API_KEY`, the production default) and a verified
+`DEFAULT_FROM_EMAIL`. Without one, a send fails fast and is logged. Keep the
+backup file until the emails are restored, and do not leave the redirect on a
+production cohort.
+
 ### Against the deployed DEV/QA service
 
 The credentials from the local run exist only in the local database. The

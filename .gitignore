@@ -46,6 +46,8 @@ htmlcov/
 
 # Plaintext credentials written by `manage.py provision_client_access`
 client-credentials*.csv
+# Its email-redirect backup, written beside that CSV for --restore-emails.
+client-credentials*.emails.json
 local_settings.py
 
 # Strapi CMS (Phase 7)
