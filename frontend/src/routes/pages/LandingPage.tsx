@@ -699,7 +699,13 @@ function ResourcesSection() {
       ) : items.length === 0 ? (
         <FeedState message="No resources have been published yet." />
       ) : (
-        <ul className="landing-feed-list">
+        <ul
+          className="landing-feed-list landing-feed-list--row"
+          // A sideways list is only reachable with the keyboard if the list
+          // itself can take focus; the arrow keys and the scrollbar follow.
+          tabIndex={0}
+          aria-label="Resources"
+        >
           {items.map((item) => (
             <li key={item.document_id} className="landing-feed-item">
               <div className="flex flex-wrap items-start justify-between gap-3">

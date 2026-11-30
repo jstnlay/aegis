@@ -873,6 +873,33 @@
 .landing-feed-item + .landing-feed-item {
   border-top: 1px solid color-mix(in srgb, var(--primary) 10%, var(--card));
 }
+/*
+ * Resource cards run sideways.
+ *
+ * However many resources the school publishes, the panel keeps one screen of
+ * height and every card stays reachable: swipe on a phone, trackpad or
+ * scrollbar elsewhere, and the arrow keys once the list has focus.
+ */
+.landing-feed-list--row {
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(min(272px, 76vw), 1fr);
+  gap: 14px;
+  padding-bottom: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+}
+.landing-feed-list--row:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 6px;
+}
+.landing-feed-list--row .landing-feed-item {
+  scroll-snap-align: start;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, var(--primary) 14%, var(--card));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--primary) 4%, var(--card));
+}
 .landing-feeds > .landing-section {
   grid-template-rows: auto 1fr;
 }

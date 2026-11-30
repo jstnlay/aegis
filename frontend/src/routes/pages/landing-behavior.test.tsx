@@ -268,6 +268,12 @@ describe("homepage interactions", () => {
     expect(
       screen.getByText("Complete resource description from the API.")
     ).toBeInTheDocument()
+    // Resources scroll sideways, so the list is a labelled, focusable region:
+    // a keyboard user can reach the cards that start off-screen.
+    expect(screen.getByRole("list", { name: "Resources" })).toHaveAttribute(
+      "tabindex",
+      "0"
+    )
     expect(screen.queryByRole("alert")).not.toBeInTheDocument()
   })
 
