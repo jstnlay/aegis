@@ -6,8 +6,14 @@ Routing rules (severity is the maximum of both detection layers):
   critical  guidance + admin + the student's faculty, faculty notice carries
             no content and no student name
   high      guidance + the student's faculty, same content-free faculty notice
-  medium    guidance only
-  low       stored in the inbox, no push notification
+  medium    guidance + the student's faculty, same content-free faculty notice
+  low       guidance + the student's faculty, same content-free faculty notice
+
+The adviser and subject teachers of the student's class hear about every flag,
+whatever its severity, because they make the first assessment. A linked parent
+hears nothing until a staff member releases the flag with
+`release_flag_to_parents`; that release is what tells a family, and it is
+recorded in the flag's action history.
 
 The 15-minute acknowledgment timer is data, not a daemon. `escalate_stale_flags`
 is called by the admin endpoint and by the management command, so a deployment
@@ -98,11 +104,7 @@ def resolve_recipients(flag: Flag) -> dict[str, list]:
     faculty = []
     admins = []
 
-    if (
-        flag.severity in ("high", "critical")
-        and flag.student_id
-        and faculty_notifications_enabled()
-    ):
+    if flag.student_id and faculty_notifications_enabled():
         faculty = list(
             User.objects.filter(
                 role=User.Role.FACULTY,
@@ -285,6 +287,69 @@ def may_view_flag(user, flag: Flag) -> bool:
 def may_manage_flag(user, flag: Flag) -> bool:
     """Guidance and admin act on a flag. Faculty recipients only read."""
     return is_guidance_or_admin(user)
+
+
+def may_release_to_parents(user, flag: Flag) -> bool:
+    """Only Guidance tells a family, after the adviser and counselor assess."""
+    return getattr(user, "role", None) == "guidance"
+
+
+def linked_parent_users(student) -> list:
+    """The parents linked to a student, for a flag release."""
+    if student is None:
+        return []
+    from apps.accounts.models import ParentStudentLink
+
+    links = ParentStudentLink.objects.filter(student=student).select_related(
+        "parent__user"
+    )
+    return [link.parent.user for link in links]
+
+
+def release_flag_to_parents(flag: Flag, *, user, note: str = "") -> Flag:
+    """
+    Tell the student's linked parents about a flag, after staff assessment.
+
+    This is the only path that carries a chatbot flag to a family. Guidance
+    releases it once the adviser and the counselor have assessed the message,
+    so a disclosure never reaches a parent before a person has read it. The
+    notice is content-free; the conversation stays in the flag inbox.
+
+    Releasing twice is a no-op. The first release is recorded as an action and
+    that record is the guard, so a double click cannot notify a family twice.
+    """
+    if not may_release_to_parents(user, flag):
+        raise PermissionError("Only Guidance can release a flag to a parent.")
+
+    already_released = FlagAction.objects.filter(
+        flag=flag, action=FlagAction.Action.PARENTS_NOTIFIED
+    ).exists()
+    if already_released:
+        return flag
+
+    parents = linked_parent_users(flag.student)
+    if parents:
+        dispatch_event(
+            NotificationType.BEHAVIORAL_WARNING,
+            recipients=parents,
+            sender=user,
+            title="Support follow-up about your child",
+            message=(
+                "A member of the school's guidance team has reviewed a concern "
+                "about your child and would like to follow up with you."
+            ),
+            link="/app/parent/support",
+            deduplication_key=f"chat_flag_parents:{flag.id}",
+        )
+    FlagAction.objects.create(
+        flag=flag,
+        actor=user,
+        action=FlagAction.Action.PARENTS_NOTIFIED,
+        note=note.strip(),
+        is_private=True,
+        metadata={"parents": len(parents)},
+    )
+    return flag
 
 
 def acknowledge_flag(flag: Flag, *, user, note: str = "") -> Flag:

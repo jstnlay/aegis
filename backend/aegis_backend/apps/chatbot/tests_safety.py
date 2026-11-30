@@ -10,11 +10,13 @@ What these assert, and why each one exists:
   routing it.
 * **A Gemini failure never fails open silently.** The message is still
   screened by Layer 1 and marked for manual review.
-* **Routing follows severity.** Critical reaches admin, high does not, medium
-  never reaches faculty.
+* **Routing follows severity.** Critical reaches admin, high does not, and
+  the student's faculty hears every severity so the adviser can assess first.
 * **A faculty notice carries no content.** No student name, no message, no
   reply, no categories — checked on the notification text and on the API
   payload.
+* **A parent hears nothing until Guidance releases the flag**, and the update
+  button is idempotent, so a family is never told twice.
 * **The acknowledgment timer has teeth.** An unacknowledged flag is escalated
   to administrators; an acknowledged one is not; escalating twice does
   nothing the second time.
@@ -36,6 +38,8 @@ from rest_framework.test import APIClient
 from apps.accounts.models import (
     FacultyProfile,
     GuidanceProfile,
+    ParentProfile,
+    ParentStudentLink,
     StudentProfile,
 )
 from apps.academics.models import (
@@ -395,11 +399,18 @@ class RoutingTest(SafetyBase):
         self.assertEqual(len(recipients["faculty"]), 1)
         self.assertEqual(len(recipients["admin"]), 0)
 
-    def test_medium_reaches_guidance_only(self):
+    def test_medium_reaches_guidance_and_faculty_but_not_admin(self):
         flag = self._flag("medium")
         recipients = resolve_recipients(flag)
         self.assertEqual(len(recipients["guidance"]), 1)
-        self.assertEqual(len(recipients["faculty"]), 0)
+        self.assertEqual(len(recipients["faculty"]), 1)
+        self.assertEqual(len(recipients["admin"]), 0)
+
+    def test_low_reaches_guidance_and_faculty_but_not_admin(self):
+        flag = self._flag("low")
+        recipients = resolve_recipients(flag)
+        self.assertEqual(len(recipients["guidance"]), 1)
+        self.assertEqual(len(recipients["faculty"]), 1)
         self.assertEqual(len(recipients["admin"]), 0)
 
     def test_faculty_notice_carries_no_content(self):
@@ -451,6 +462,115 @@ class RoutingTest(SafetyBase):
         self.client.force_authenticate(user=self.student_user)
         response = self.client.get("/api/v1/chatbot/flags/")
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class ParentReleaseTest(SafetyBase):
+    """A family hears a chatbot flag only after Guidance releases it."""
+
+    def setUp(self):
+        super().setUp()
+        self.parent_user = User.objects.create_user(
+            email="safe_parent@test.com",
+            password="pass12345",
+            first_name="Safe",
+            last_name="Parent",
+            role="parent",
+        )
+        parent_profile = ParentProfile.objects.create(
+            user=self.parent_user, relationship_to_student="mother"
+        )
+        ParentStudentLink.objects.create(parent=parent_profile, student=self.student)
+
+    def _released_flag(self):
+        self.post_message(SELF_HARM)
+        return Flag.objects.filter(user=self.student_user).first()
+
+    def test_a_flag_does_not_reach_a_parent_on_its_own(self):
+        flag = self._released_flag()
+        self.assertFalse(
+            Notification.objects.filter(recipient=self.parent_user).exists()
+        )
+        self.assertFalse(
+            FlagRecipient.objects.filter(flag=flag, user=self.parent_user).exists()
+        )
+
+    def test_guidance_release_notifies_the_linked_parent(self):
+        flag = self._released_flag()
+        self.client.force_authenticate(user=self.guidance_user)
+        response = self.client.post(
+            f"/api/v1/chatbot/flags/{flag.id}/notify-parents/",
+            {"note": "Called the mother."},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(
+            Notification.objects.filter(
+                recipient=self.parent_user,
+                deduplication_key=f"chat_flag_parents:{flag.id}",
+            ).exists()
+        )
+        action = FlagAction.objects.get(
+            flag=flag, action=FlagAction.Action.PARENTS_NOTIFIED
+        )
+        self.assertEqual(action.metadata["parents"], 1)
+        self.assertEqual(action.actor, self.guidance_user)
+
+    def test_release_is_idempotent(self):
+        flag = self._released_flag()
+        self.client.force_authenticate(user=self.guidance_user)
+        for _ in range(2):
+            response = self.client.post(
+                f"/api/v1/chatbot/flags/{flag.id}/notify-parents/", {}, format="json"
+            )
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.parent_user,
+                deduplication_key=f"chat_flag_parents:{flag.id}",
+            ).count(),
+            1,
+        )
+        self.assertEqual(
+            FlagAction.objects.filter(
+                flag=flag, action=FlagAction.Action.PARENTS_NOTIFIED
+            ).count(),
+            1,
+        )
+
+    def test_faculty_cannot_release_a_flag(self):
+        flag = self._released_flag()
+        self.client.force_authenticate(user=self.faculty_user)
+        response = self.client.post(
+            f"/api/v1/chatbot/flags/{flag.id}/notify-parents/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertFalse(
+            Notification.objects.filter(recipient=self.parent_user).exists()
+        )
+
+    def test_admin_cannot_release_a_flag(self):
+        flag = self._released_flag()
+        self.client.force_authenticate(user=self.admin_user)
+        response = self.client.post(
+            f"/api/v1/chatbot/flags/{flag.id}/notify-parents/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_release_without_a_linked_parent_still_records_the_action(self):
+        ParentStudentLink.objects.all().delete()
+        flag = self._released_flag()
+        self.client.force_authenticate(user=self.guidance_user)
+        response = self.client.post(
+            f"/api/v1/chatbot/flags/{flag.id}/notify-parents/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        action = FlagAction.objects.get(
+            flag=flag, action=FlagAction.Action.PARENTS_NOTIFIED
+        )
+        self.assertEqual(action.metadata["parents"], 0)
+        self.assertFalse(
+            Notification.objects.filter(recipient=self.parent_user).exists()
+        )
 
 
 class AcknowledgmentTimerTest(SafetyBase):

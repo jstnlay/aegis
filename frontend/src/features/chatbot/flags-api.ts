@@ -287,6 +287,19 @@ export function useMarkFalsePositive() {
   )
 }
 
+/**
+ * Release a flag to the student's linked parents.
+ *
+ * Guidance only, and the only path that carries a flag to a family. The
+ * server makes it idempotent, so the button can be pressed again harmlessly.
+ */
+export function useNotifyParentsOfFlag() {
+  return useFlagMutation<{ flagId: string; note?: string }, ChatFlag>(
+    (flagId) => `/chatbot/flags/${flagId}/notify-parents/`,
+    (input) => ({ note: input.note ?? "" })
+  )
+}
+
 export function useInterventionSuggestions() {
   return useFlagMutation<
     { flagId: string },

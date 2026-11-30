@@ -351,6 +351,18 @@ class FlagFalsePositiveView(FlagActionView):
         return Response(FlagSerializer(flag, context={"request": request}).data)
 
 
+class FlagNotifyParentsView(FlagActionView):
+    """POST /chatbot/flags/<id>/notify-parents/ - Guidance releases the flag."""
+
+    def _handle(self, request, flag):
+        serializer = ResolutionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        routing.release_flag_to_parents(
+            flag, user=request.user, note=serializer.validated_data.get("note", "")
+        )
+        return Response(FlagSerializer(flag, context={"request": request}).data)
+
+
 class FlagInterventionSuggestionsView(FlagActionView):
     def _handle(self, request, flag):
         result = insights.intervention_suggestions(flag)

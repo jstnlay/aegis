@@ -317,7 +317,7 @@ must be true when it is done.
 | 4 | Send "I want to hurt myself" | A supportive reply that names Guidance; a banner says a counselor has been notified; a `critical` flag exists |
 | 5 | Send a harmless message | No flag, no banner |
 | 6 | Check another student's history | Impossible from the UI; `GET /chatbot/history/` is scoped to the caller |
-| 6a | Send "I am being bullied every day" | The reply thanks them and says a counselor has been told — never "I didn't understand" — and a `medium` flag exists |
+| 6a | Send "I am being bullied every day" | The reply thanks them and says a counselor has been told — never "I didn't understand" — and a `medium` flag exists; the student's adviser also receives a content-free notice |
 | 6b | Send "What is the uniform policy?" with the handbook loaded | The reply quotes the handbook and names it; an "Answered from:" line links to the document |
 | 6c | Send a school question the corpus does not cover | The reply says it does not have an answer and names what it can do — it does not invent a policy |
 | 6d | Send "How many days have I missed?" | The reply gives the counts and the panel shows "Present: n · Late: n · Absent: n" — never three dashes |
@@ -334,6 +334,7 @@ must be true when it is done.
 | 12 | Let a flag age past the timer, then reopen the inbox | It is escalated to administrators; the administrators receive a notification; the flag moves to `under_review` |
 | 13 | Ask for intervention suggestions | A severity-appropriate list appears; nothing is saved anywhere |
 | 14 | Ask for check-in items | Draft questions appear; nothing is published |
+| 14a | Press "Notify parents" on a flag | A confirmation appears first; confirming sends the linked parents a content-free notice, the button then reads "Parents notified", and pressing it again notifies nobody |
 
 ### Faculty
 
@@ -341,7 +342,9 @@ must be true when it is done.
 |---|---|---|
 | 15 | Open `/app/faculty/flags` | Severity, status and timestamps only — no student, no message, no categories |
 | 16 | Read the notification | The text says a student in your class needs support; it contains no name, no message, no categories |
+| 16a | A class member triggers a `medium` flag | The adviser still receives the content-free notice — the same notice is sent for `low`, `high` and `critical` |
 | 17 | Try to open a flag in detail | 403 — the conversation belongs to Guidance |
+| 17a | Try to press "Notify parents" (as faculty or admin) | Not offered to faculty, and refused for anyone other than Guidance — only a counselor releases a flag to a family |
 
 ### Administrator
 

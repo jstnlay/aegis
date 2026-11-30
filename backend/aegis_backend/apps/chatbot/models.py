@@ -259,6 +259,7 @@ class FlagAction(TimestampedModel):
         FALSE_POSITIVE = "false_positive", "False positive"
         INTERVENTION_SUGGESTED = "intervention_suggested", "Intervention suggested"
         ASSESSMENT_DRAFTED = "assessment_drafted", "Assessment drafted"
+        PARENTS_NOTIFIED = "parents_notified", "Parents notified"
 
     flag = models.ForeignKey(
         Flag, on_delete=models.CASCADE, related_name="actions"

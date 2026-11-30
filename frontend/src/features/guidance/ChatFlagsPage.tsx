@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { ErrorNote } from "@/components/feedback/Feedback"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -29,6 +30,7 @@ import {
   useGuidanceFlags,
   useInterventionSuggestions,
   useMarkFalsePositive,
+  useNotifyParentsOfFlag,
   useResolveFlag,
   type ChatFlag,
 } from "@/features/chatbot/flags-api"
@@ -65,9 +67,10 @@ export function ChatFlagsPage() {
           Chat Support Flags
         </h2>
         <p className="text-sm text-muted-foreground">
-          Sensitive chatbot messages, routed by severity. Critical and high
-          flags reach faculty without the message text; Guidance sees the
-          conversation. Acknowledge a flag before its timer expires.
+          Sensitive chatbot messages, routed by severity. The student&apos;s
+          adviser and subject teachers are notified without the message text;
+          Guidance sees the conversation. A parent hears nothing until Guidance
+          releases the flag. Acknowledge a flag before its timer expires.
         </p>
       </div>
 
@@ -223,10 +226,12 @@ function FlagDetail({
   const addNote = useAddCaseNote()
   const resolve = useResolveFlag()
   const falsePositive = useMarkFalsePositive()
+  const notifyParents = useNotifyParentsOfFlag()
   const suggestions = useInterventionSuggestions()
   const drafts = useAssessmentDraft()
 
   const [note, setNote] = useState("")
+  const [confirmingParents, setConfirmingParents] = useState(false)
   const [suggestionList, setSuggestionList] = useState<string[] | null>(null)
   const [draftList, setDraftList] = useState<
     { question_text: string; question_type: string }[] | null
@@ -253,9 +258,14 @@ function FlagDetail({
     addNote,
     resolve,
     falsePositive,
+    notifyParents,
     suggestions,
     drafts,
   ].find((mutation) => mutation.isError)
+
+  const parentsReleased = flag.actions.some(
+    (action) => action.action === "parents_notified"
+  )
 
   return (
     <Card>
@@ -343,7 +353,32 @@ function FlagDetail({
           >
             {drafts.isPending ? "Drafting…" : "Draft check-in items"}
           </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={notifyParents.isPending || parentsReleased}
+            onClick={() => setConfirmingParents(true)}
+          >
+            {parentsReleased ? "Parents notified" : "Notify parents"}
+          </Button>
         </section>
+
+        <ConfirmDialog
+          open={confirmingParents}
+          onOpenChange={(next) => {
+            if (!next) setConfirmingParents(false)
+          }}
+          title="Tell the parents about this flag?"
+          description="The student's linked parents get a notice that Guidance has reviewed a concern and will follow up. The message text is not shared, and this cannot be undone."
+          confirmLabel="Notify parents"
+          pending={notifyParents.isPending}
+          onConfirm={() =>
+            notifyParents.mutate(
+              { flagId },
+              { onSuccess: () => setConfirmingParents(false) }
+            )
+          }
+        />
 
         <section className="space-y-2">
           <Label htmlFor="flag-note">Private case note</Label>

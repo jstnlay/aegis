@@ -41,6 +41,11 @@ urlpatterns = [
         name="chatbot-flag-false-positive",
     ),
     path(
+        "flags/<uuid:pk>/notify-parents/",
+        views.FlagNotifyParentsView.as_view(),
+        name="chatbot-flag-notify-parents",
+    ),
+    path(
         "flags/<uuid:pk>/intervention-suggestions/",
         views.FlagInterventionSuggestionsView.as_view(),
         name="chatbot-flag-interventions",

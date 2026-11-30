@@ -8,6 +8,7 @@ import {
   useChatbotDashboard,
   useFacultyFlags,
   useGuidanceFlags,
+  useNotifyParentsOfFlag,
 } from "@/features/chatbot/flags-api"
 import { useAcceptNotice, useChatThreads } from "@/features/chatbot/api"
 
@@ -93,6 +94,20 @@ describe("guidance flag inbox", () => {
     expect(mockedGet).toHaveBeenCalledWith("/chatbot/flags/", {
       params: { status: "open", severity: "critical" },
     })
+  })
+
+  it("releases a flag to the parents through the notify-parents endpoint", async () => {
+    mockedPost.mockResolvedValueOnce({ data: { id: "flag-1" } })
+
+    const { result } = renderHook(() => useNotifyParentsOfFlag(), {
+      wrapper: createWrapper(),
+    })
+
+    await result.current.mutateAsync({ flagId: "flag-1", note: "Called home." })
+    expect(mockedPost).toHaveBeenCalledWith(
+      "/chatbot/flags/flag-1/notify-parents/",
+      { note: "Called home." }
+    )
   })
 })
 
