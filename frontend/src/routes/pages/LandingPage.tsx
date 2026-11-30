@@ -625,7 +625,13 @@ function AnnouncementsSection() {
             fetching={query.isFetching}
           />
         ) : updates.length > 0 ? (
-          <ul className="landing-feed-list">
+          <ul
+            className="landing-feed-list landing-feed-list--row"
+            // Focusable so the cards that start off-screen are reachable
+            // with the arrow keys, not only with a pointer.
+            tabIndex={0}
+            aria-label="Announcements"
+          >
             {updates.map((item) => (
               <li key={item.document_id} className="landing-feed-item">
                 {item.cover_image ? (

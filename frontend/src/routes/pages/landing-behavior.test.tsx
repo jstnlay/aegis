@@ -208,7 +208,8 @@ describe("homepage interactions", () => {
     expect(news.getByText("Newest body text.")).toBeInTheDocument()
     expect(news.getByText("Event")).toBeInTheDocument()
 
-    const list = news.getByRole("list")
+    const list = news.getByRole("list", { name: "Announcements" })
+    expect(list).toHaveAttribute("tabindex", "0")
     expect(
       within(list).getByRole("heading", { name: "Older announcement" })
     ).toBeInTheDocument()

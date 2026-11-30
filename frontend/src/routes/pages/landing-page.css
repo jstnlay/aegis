@@ -874,11 +874,11 @@
   border-top: 1px solid color-mix(in srgb, var(--primary) 10%, var(--card));
 }
 /*
- * Resource cards run sideways.
+ * The announcement and resource cards run sideways.
  *
- * However many resources the school publishes, the panel keeps one screen of
- * height and every card stays reachable: swipe on a phone, trackpad or
- * scrollbar elsewhere, and the arrow keys once the list has focus.
+ * However many the school publishes, the panel keeps one screen of height and
+ * every card stays reachable: swipe on a phone, trackpad or scrollbar
+ * elsewhere, and the arrow keys once the list has focus.
  */
 .landing-feed-list--row {
   grid-auto-flow: column;
@@ -899,6 +899,11 @@
   border: 1px solid color-mix(in srgb, var(--primary) 14%, var(--card));
   border-radius: 14px;
   background: color-mix(in srgb, var(--primary) 4%, var(--card));
+}
+/* The announcements row carries its own inline padding, so a snapped card
+   must inset by the same amount or it lands flush against the panel edge. */
+.landing-announcement-updates .landing-feed-list--row {
+  scroll-padding-inline: 28px;
 }
 .landing-feeds > .landing-section {
   grid-template-rows: auto 1fr;
@@ -1570,6 +1575,7 @@ a.landing-contact-channel p {
   }
   .landing-announcement-updates .landing-feed-list {
     padding-inline: 20px;
+    scroll-padding-inline: 20px;
   }
   .landing-feed-state {
     grid-template-columns: 88px minmax(0, 1fr);
