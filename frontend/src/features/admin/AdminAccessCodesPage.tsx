@@ -30,6 +30,7 @@ import {
   downloadBulkStudentCodes,
   useBulkEmailSetPasswordLinks,
   useCreateRoleAccessCode,
+  useEnrollments,
   useRevokeRoleAccessCode,
   useRoleAccessCodes,
   type RoleAccessCode,
@@ -384,6 +385,9 @@ const EMPTY_CODE_FORM = {
 
 function NewAccessCodeDialog() {
   const create = useCreateRoleAccessCode()
+  // The imported roster, so a student code can name a learner instead of a
+  // typed LRN. Staff still type their own employee id: it is not in the roster.
+  const enrollments = useEnrollments()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(EMPTY_CODE_FORM)
 
@@ -392,6 +396,20 @@ function NewAccessCodeDialog() {
   )
   const memberNumber = form.member_number.trim()
   const canSubmit = !needsMemberNumber || memberNumber.length > 0
+
+  // One entry per learner: an enrollment repeats if the learner appears in more
+  // than one year. The LRN is the code's member number and its option value, so
+  // the Label carries the name and section the administrator recognises.
+  const byNumber = new Map(
+    (enrollments.list.data ?? []).map((entry) => [entry.student_id, entry])
+  )
+  const studentOptions = [...byNumber.values()]
+    .filter((entry) => entry.student_id)
+    .sort((a, b) => a.student_name.localeCompare(b.student_name))
+    .map((entry) => ({
+      value: entry.student_id,
+      label: `${entry.student_name} — ${entry.section_name} (${entry.student_id})`,
+    }))
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -445,18 +463,31 @@ function NewAccessCodeDialog() {
             }))}
           />
           {needsMemberNumber ? (
-            <Field
-              label={
-                form.assigned_role === "student"
-                  ? "Student number (LRN)"
-                  : "Employee ID"
-              }
-              id="new-code-member-number"
-              value={form.member_number}
-              onChange={(value) => setForm({ ...form, member_number: value })}
-              hint="The school's own number for this person. It is stored on the code, so give this code only to them."
-              required
-            />
+            form.assigned_role === "student" ? (
+              <ChoiceField
+                label="Student"
+                id="new-code-member-number"
+                value={form.member_number}
+                onChange={(value) =>
+                  setForm({ ...form, member_number: value })
+                }
+                options={studentOptions}
+                required
+                emptyLabel="No imported students yet. Import the roster first."
+                hint="Pick the learner; the code carries their LRN. Give this code only to them."
+              />
+            ) : (
+              <Field
+                label="Employee ID"
+                id="new-code-member-number"
+                value={form.member_number}
+                onChange={(value) =>
+                  setForm({ ...form, member_number: value })
+                }
+                hint="The school's own number for this person. It is stored on the code, so give this code only to them."
+                required
+              />
+            )
           ) : null}
           <Field
             label="Expires on"

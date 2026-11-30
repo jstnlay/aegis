@@ -45,6 +45,7 @@ BULK_EMAIL_BATCH = 50
 #: these same keys, so the list is both the header and the row schema.
 CODE_EXPORT_COLUMNS = [
     "student_name",
+    "section",
     "student_number",
     "email",
     "access_code",
@@ -65,7 +66,7 @@ def onboarding_students(term_id=None):
     was last imported into, and a re-import may leave the enrollment term
     blank, so both links are checked.
     """
-    students = StudentProfile.objects.select_related("user").filter(
+    students = StudentProfile.objects.select_related("user", "section").filter(
         user__is_active=True,
         user__must_change_password=True,
     )
@@ -150,6 +151,7 @@ def issue_bulk_codes(term_id=None) -> list[dict]:
         rows.append(
             {
                 "student_name": profile.user.get_full_name() or profile.user.email,
+                "section": profile.section.name if profile.section else "",
                 "student_number": number,
                 "email": profile.user.email,
                 "access_code": code.code,

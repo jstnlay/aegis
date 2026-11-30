@@ -9,6 +9,7 @@ exactly the cohort that needs onboarding.
 """
 
 import re
+from datetime import date
 
 from django.core import mail
 from django.core.cache import cache
@@ -18,7 +19,12 @@ from rest_framework import status
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from apps.academics.models import AcademicTerm
+from apps.academics.models import (
+    AcademicTerm,
+    AcademicYear,
+    GradeLevel,
+    Section,
+)
 
 from .models import (
     ActivationOTP,
@@ -64,7 +70,7 @@ class _BulkBase(TestCase):
     def auth(self):
         return f"Bearer {_token_for(self.admin)}"
 
-    def imported_student(self, number, email, term=None):
+    def imported_student(self, number, email, term=None, section=None):
         """A student an importer created: an account with an unknown password."""
         user = User.objects.create_user(
             email=email,
@@ -81,6 +87,7 @@ class _BulkBase(TestCase):
             student_id=number,
             enrollment_date=timezone.localdate(),
             term=term or self.term,
+            section=section,
         )
 
     def request_otp(self, email, code):
@@ -235,6 +242,24 @@ class BulkCodesTest(_BulkBase):
         self.assertTrue(
             all(code.max_uses == 1 for code in RoleAccessCode.objects.all())
         )
+
+    def test_the_handout_names_each_learners_section(self):
+        """A section column joins the number, for handing the slips out in class."""
+        year = AcademicYear.objects.create(
+            name="2026-2027",
+            start_date=date(2026, 6, 1),
+            end_date=date(2027, 3, 31),
+        )
+        grade = GradeLevel.objects.create(name="Grade 7", level_number=7)
+        section = Section.objects.create(
+            name="Timothy", grade_level=grade, academic_year=year
+        )
+        self.imported_student("LRN-1", "s1@example.com", section=section)
+
+        body = self.download().content.decode("utf-8-sig")
+
+        self.assertIn("section", body)
+        self.assertIn("Timothy", body)
 
     def test_running_twice_reuses_the_same_codes(self):
         self.imported_student("LRN-1", "s1@example.com")
