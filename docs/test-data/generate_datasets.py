@@ -5,9 +5,11 @@ Which templates
 ---------------
 Both DepEd forms ship in this folder and both are read here:
 
-    SF2 JUNIOR HS.xlsm                     -> attendance-sf2.csv
+    SF2 JUNIOR HS.xlsm                     -> attendance-sf2.csv,
+                                              attendance-sf2-term-2/3.csv
     G4-10  School Form 9 (SY 26-27).xlsx   -> grades-sf9.csv,
-                                              grades-sf9-terms-1-2.csv
+                                              grades-sf9-terms-1-2.csv,
+                                              grades-sf9-term-2/3.csv
 
 SF2 is the School Form 2 daily attendance record; SF9 is the School Form 9
 Learner's Progress Report Card (formerly Form 138).  SF9 carries the per-term
@@ -67,6 +69,13 @@ GRADES_OUT = HERE / "grades-sf9.csv"
 #: ``GRADES_OUT`` in the trend test, it adds history so the academic trend has
 #: more than one period to plot.  Same roster, same subjects, different terms.
 GRADES_EARLIER_OUT = HERE / "grades-sf9-terms-1-2.csv"
+
+#: ``{number}`` is the term's own number (1, 2, 3).  Each per-term dataset
+#: carries the same values as the combined files for that term -- the scores
+#: are drawn with the same seed -- so a tester can import one term at a time
+#: without the two views disagreeing.
+ATTENDANCE_TERM_CSV = "attendance-sf2-term-{number}.csv"
+GRADES_TERM_CSV = "grades-sf9-term-{number}.csv"
 
 # ---------------------------------------------------------------------------
 # References that must match the seeded QA world (seed_qa_dataset.py).
@@ -148,6 +157,9 @@ SF9_SECTION_CELL = (10, 7)
 SF9_WORKBOOK_NAME = "grades-sf9-{slug}.xlsx"
 SF9_EARLIER_WORKBOOK_NAME = "grades-sf9-terms-1-2-{slug}.xlsx"
 SF2_WORKBOOK_NAME = "attendance-sf2-{slug}.xlsm"
+#: Per-term workbooks, ``{number}`` = the term's own number.
+SF9_TERM_WORKBOOK_NAME = "grades-sf9-term-{number}-{slug}.xlsx"
+SF2_TERM_WORKBOOK_NAME = "attendance-sf2-term-{number}-{slug}.xlsm"
 
 #: SF2's school header lives on its own COVER sheet.
 SF2_COVER_ROWS = (
@@ -171,6 +183,23 @@ SF2_DAY_NUMBER_ROW = 6
 ATTENDANCE_MONTH = date(2026, 9, 7)  # Monday, inside Term 1.
 ATTENDANCE_WEEKDAYS = 5
 
+#: One recorded school week per term, each a Monday inside that term's own
+#: seeded date range (``seed_qa_dataset.GRADING_PERIODS``) and a weekday:
+#:
+#:     Term 1  2026-06-08 .. 2026-09-15   (the legacy attendance-sf2-*.xlsm)
+#:     Term 2  2026-09-16 .. 2026-12-18
+#:     Term 3  2027-01-04 .. 2027-04-08
+#:
+#: The seed treats a term that has not opened as having no data, so the Term 3
+#: attendance week is deliberately shipped even though it is in the future and
+#: cannot be uploaded until that term begins; the other two import today.
+ATTENDANCE_TERM_WEEKS = (
+    # (term name, term number, Monday of the week, attendance seed prefix)
+    ("Term 1", 1, ATTENDANCE_MONTH, "attendance"),
+    ("Term 2", 2, date(2026, 10, 5), "attendance::Term 2"),
+    ("Term 3", 3, date(2027, 1, 4), "attendance::Term 3"),
+)
+
 #: DepEd SF2 day codes.  ``X`` = absent, ``L`` = tardy, blank = present.
 SF2_ABSENT_CODE = "X"
 SF2_TARDY_CODE = "L"
@@ -184,6 +213,18 @@ GRADING_PERIOD = "Term 3"
 #: Two batches is what makes the historical trend real: the trend endpoint then
 #: has one point per term instead of one term repeated.
 EARLIER_TERMS = ("Term 1", "Term 2")
+
+#: Per-term grade batches.  Term 1 is deliberately absent: it is finalized in
+#: the seeded school, so the importer locks a re-upload of it, and it already
+#: lives in the combined ``grades-sf9-terms-1-2`` file.  The two terms the task
+#: asks to make explicit -- Term 2 and Term 3 -- each get their own file, and
+#: they reuse the same seed as the combined / legacy files so re-uploading any
+#: of them never moves a score.
+GRADE_TERM_FILES = (
+    # (term name, term number)
+    ("Term 2", 2),
+    ("Term 3", 3),
+)
 
 # ---------------------------------------------------------------------------
 # Score / attendance mix
@@ -242,10 +283,10 @@ def _learner_scores(level_number: int, index: int, term: str, seed_prefix: str) 
     }
 
 
-def _learner_attendance(level_number: int, index: int) -> list:
+def _learner_attendance(level_number: int, index: int, seed_prefix: str = "attendance") -> list:
     """One learner's status for each school day of the recorded week."""
     _, _, _, present_prob = band_for(index)
-    rng = _rand(f"attendance::{level_number}::{index}")
+    rng = _rand(f"{seed_prefix}::{level_number}::{index}")
     statuses = []
     for _ in range(ATTENDANCE_WEEKDAYS):
         draw = rng.random()
@@ -351,18 +392,43 @@ def _check_learner_count() -> None:
 
 def write_attendance() -> int:
     """
-    SF2 grid -> flat attendance rows.
+    SF2 grid -> flat attendance rows for the legacy Term 1 file.
 
     One row per (learner, school day) for every section.  The status vocabulary
     is the SF2 day code mapped to the importer's own: present / late / absent.
     """
+    rows = _attendance_rows(ATTENDANCE_MONTH, "attendance")
+
+    _write_csv(
+        ATTENDANCE_OUT,
+        ("student_id", "section", "date", "status"),
+        rows,
+    )
+    return len(rows)
+
+
+def write_term_attendance(month: date, seed_prefix: str, out_path: Path) -> int:
+    """One term's recorded week -> that term's own flat attendance file."""
+    rows = _attendance_rows(month, seed_prefix)
+    _write_csv(
+        out_path,
+        ("student_id", "section", "date", "status"),
+        rows,
+    )
+    return len(rows)
+
+
+def _attendance_rows(month: date, seed_prefix: str) -> list[dict]:
+    """Every section's rows for the school week that starts on ``month``."""
     rows = []
     for first_index, level_number, section_name in SECTIONS:
         section = _section_key(level_number, section_name)
         for index in range(STUDENTS_PER_SECTION):
             student = _student_code(first_index, index)
-            for day_offset, status in enumerate(_learner_attendance(level_number, index)):
-                day = ATTENDANCE_MONTH + timedelta(days=day_offset)
+            for day_offset, status in enumerate(
+                _learner_attendance(level_number, index, seed_prefix)
+            ):
+                day = month + timedelta(days=day_offset)
                 rows.append(
                     {
                         "student_id": student,
@@ -371,13 +437,7 @@ def write_attendance() -> int:
                         "status": status,
                     }
                 )
-
-    _write_csv(
-        ATTENDANCE_OUT,
-        ("student_id", "section", "date", "status"),
-        rows,
-    )
-    return len(rows)
+    return rows
 
 
 def write_grades() -> int:
@@ -394,6 +454,26 @@ def write_grades() -> int:
 
     _write_csv(
         GRADES_OUT,
+        (
+            "student_id",
+            "section",
+            "subject_code",
+            "grading_period",
+            "score",
+            "letter_grade",
+            "remarks",
+        ),
+        rows,
+    )
+    return len(rows)
+
+
+def write_term_grades(term: str, out_path: Path) -> int:
+    """One term's grades -> that term's own flat grade file."""
+    rows = _grade_rows(term, f"grades::{term}")
+
+    _write_csv(
+        out_path,
         (
             "student_id",
             "section",
@@ -551,8 +631,12 @@ def _section_for_level(level_number: int) -> tuple[int, str]:
     raise KeyError(f"no section for grade level {level_number}")
 
 
-def _workbook_path(name_template: str, section_name: str) -> Path:
-    return HERE / name_template.format(slug=section_name.lower())
+def _workbook_path(name_template: str, section_name: str, **extra) -> Path:
+    return HERE / name_template.format(slug=section_name.lower(), **extra)
+
+
+def _out_path(name_template: str, **fields) -> Path:
+    return HERE / name_template.format(**fields)
 
 
 def _clear_sf9_learner_rows(worksheet) -> None:
@@ -612,12 +696,19 @@ def write_sf9_workbook(path: Path, level_number: int, term_seeds: dict) -> int:
     return written
 
 
-def write_sf2_workbook(path: Path, level_number: int) -> int:
+def write_sf2_workbook(
+    path: Path,
+    level_number: int,
+    month: date = ATTENDANCE_MONTH,
+    seed_prefix: str = "attendance",
+) -> int:
     """
     Fill a copy of the SF2 template for one section's recorded week.
 
     The school header goes on ``COVER`` (the sheet the form reads it from), the
     day numbers on the date row, and each learner's marks in the day columns.
+    ``month`` is the Monday of the recorded week; ``seed_prefix`` selects the
+    draw so each term's week is its own.
     """
     first_index, section_name = _section_for_level(level_number)
     workbook = openpyxl.load_workbook(HERE / SF2_TEMPLATE, keep_vba=True)
@@ -629,7 +720,7 @@ def write_sf2_workbook(path: Path, level_number: int) -> int:
                 value = {
                     "section": section_name,
                     "grade_level": level_number,
-                    "month": ATTENDANCE_MONTH.strftime("%B"),
+                    "month": month.strftime("%B"),
                 }[key]
             cover[cell] = value
 
@@ -640,7 +731,7 @@ def write_sf2_workbook(path: Path, level_number: int) -> int:
         for column in range(SF2_FIRST_DAY_COL, SF2_LAST_DAY_COL + 1):
             offset = column - SF2_FIRST_DAY_COL
             sheet.cell(row=SF2_DAY_NUMBER_ROW, column=column).value = (
-                ATTENDANCE_MONTH.day + offset if offset < ATTENDANCE_WEEKDAYS else None
+                month.day + offset if offset < ATTENDANCE_WEEKDAYS else None
             )
 
         for index in range(STUDENTS_PER_SECTION):
@@ -648,7 +739,9 @@ def write_sf2_workbook(path: Path, level_number: int) -> int:
             sheet.cell(
                 row=row, column=SF2_NAME_COL
             ).value = _student_code(first_index, index)
-            for offset, status in enumerate(_learner_attendance(level_number, index)):
+            for offset, status in enumerate(
+                _learner_attendance(level_number, index, seed_prefix)
+            ):
                 sheet.cell(
                     row=row, column=SF2_FIRST_DAY_COL + offset
                 ).value = _SF2_MARK_BY_STATUS[status]
@@ -674,6 +767,20 @@ def main() -> None:
     print(f"{GRADES_OUT.name}: {grade_rows} rows")
     print(f"{GRADES_EARLIER_OUT.name}: {earlier_rows} rows")
 
+    # Per-term flat files.  Term 1 attendance keeps the legacy
+    # ``attendance-sf2.csv`` name, so only the two missing terms are written.
+    for term_name, number, month, seed_prefix in ATTENDANCE_TERM_WEEKS:
+        if term_name == "Term 1":
+            continue
+        path = _out_path(ATTENDANCE_TERM_CSV, number=number)
+        rows = write_term_attendance(month, seed_prefix, path)
+        print(f"{path.name}: {rows} rows")
+
+    for term_name, number in GRADE_TERM_FILES:
+        path = _out_path(GRADES_TERM_CSV, number=number)
+        rows = write_term_grades(term_name, path)
+        print(f"{path.name}: {rows} rows")
+
     for _first_index, level_number, section_name in SECTIONS:
         grades_path = _workbook_path(SF9_WORKBOOK_NAME, section_name)
         earlier_path = _workbook_path(SF9_EARLIER_WORKBOOK_NAME, section_name)
@@ -692,6 +799,20 @@ def main() -> None:
             f"{earlier_path.name}: {earlier} earlier-term grades | "
             f"{attendance_path.name}: {attendance} attendance marks"
         )
+
+        # Per-term workbooks, one per (term, section).
+        for term_name, number, month, seed_prefix in ATTENDANCE_TERM_WEEKS:
+            if term_name == "Term 1":
+                continue
+            path = _workbook_path(SF2_TERM_WORKBOOK_NAME, section_name, number=number)
+            marks = write_sf2_workbook(path, level_number, month, seed_prefix)
+            print(f"{path.name}: {marks} attendance marks")
+        for term_name, number in GRADE_TERM_FILES:
+            path = _workbook_path(SF9_TERM_WORKBOOK_NAME, section_name, number=number)
+            written = write_sf9_workbook(
+                path, level_number, {term_name: f"grades::{term_name}"}
+            )
+            print(f"{path.name}: {written} grades")
 
     print(f"learners: {LEARNER_COUNT} across {len(SECTIONS)} sections")
 

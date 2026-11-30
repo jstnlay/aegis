@@ -13,8 +13,8 @@ tests read.
 
 | Template | Form | Filled workbooks (upload these) | Flat CSV |
 | --- | --- | --- | --- |
-| `SF2 JUNIOR HS.xlsm` | School Form 2 — daily attendance | `attendance-sf2-<section>.xlsm` | `attendance-sf2.csv` |
-| `G4-10  School Form 9 (SY 26-27).xlsx` | School Form 9 — Learner's Progress Report Card (formerly Form 138) | `grades-sf9-<section>.xlsx`, `grades-sf9-terms-1-2-<section>.xlsx` | `grades-sf9.csv`, `grades-sf9-terms-1-2.csv` |
+| `SF2 JUNIOR HS.xlsm` | School Form 2 — daily attendance | `attendance-sf2-<section>.xlsm` (Term 1), `attendance-sf2-term-2-<section>.xlsm`, `attendance-sf2-term-3-<section>.xlsm` | `attendance-sf2.csv`, `attendance-sf2-term-2.csv`, `attendance-sf2-term-3.csv` |
+| `G4-10  School Form 9 (SY 26-27).xlsx` | School Form 9 — Learner's Progress Report Card (formerly Form 138) | `grades-sf9-<section>.xlsx` (Term 3), `grades-sf9-terms-1-2-<section>.xlsx`, `grades-sf9-term-2-<section>.xlsx`, `grades-sf9-term-3-<section>.xlsx` | `grades-sf9.csv`, `grades-sf9-terms-1-2.csv`, `grades-sf9-term-2.csv`, `grades-sf9-term-3.csv` |
 
 `<section>` is `bonifacio` or `mabini`. Together they cover **two whole sections
 — 50 learners**: Grade 8 Bonifacio, `AEGIS-QA-S0026` to `S0050`, and Grade 9
@@ -29,9 +29,38 @@ find:
 - **grades-sf9-terms-1-2-\<section\>.xlsx** — Term 1 and Term 2, 400 rows per
   section. Uploaded *after* the Term 3 files as a second batch, it is what gives
   the historical trend more than one point to plot.
+- **grades-sf9-term-2-\<section\>.xlsx** / **grades-sf9-term-3-\<section\>.xlsx**
+  — one term each, 200 rows per section. The same scores as the combined and
+  legacy files for that term (same seed), just scoped to a single grading
+  period so a tester can import one term at a time. Term 2 is the open term
+  the importer updates in place; Term 3 has no seeded grades, so it creates
+  them.
 - **attendance-sf2-\<section\>.xlsm** — 125 rows per section (25 learners × 5
   school days in the week of 2026-09-07, inside Term 1). The weak band carries
   more absences and tardies.
+- **attendance-sf2-term-2-\<section\>.xlsm** / **attendance-sf2-term-3-\<section\>.xlsm**
+  — 125 rows per section, one school week inside Term 2 (week of 2026-10-05)
+  and Term 3 (week of 2027-01-04).
+
+Each per-term dataset sits inside its own term's seeded date range
+(`seed_qa_dataset.GRADING_PERIODS`):
+
+| File | Term | Recorded week / grading period |
+| --- | --- | --- |
+| `attendance-sf2-<section>.xlsm` | Term 1 (2026-06-08 … 2026-09-15) | week of 2026-09-07 |
+| `attendance-sf2-term-2-<section>.xlsm` | Term 2 (2026-09-16 … 2026-12-18) | week of 2026-10-05 |
+| `attendance-sf2-term-3-<section>.xlsm` | Term 3 (2027-01-04 … 2027-04-08) | week of 2027-01-04 |
+| `grades-sf9-<section>.xlsx` | Term 3 | Term 3 grades |
+| `grades-sf9-terms-1-2-<section>.xlsx` | Term 1 + Term 2 | both grading periods |
+| `grades-sf9-term-2-<section>.xlsx` | Term 2 | Term 2 grades |
+| `grades-sf9-term-3-<section>.xlsx` | Term 3 | Term 3 grades |
+
+Upload a per-term file with that term selected on the import form, so its rows
+are tagged with the term rather than the active one. Term 1 is **finalized** in
+the seeded school, so the importer locks a Term 1 grades re-upload
+(`FINALIZED_GRADE_LOCKED`); attendance has no such lock. The Term 3 attendance
+week is deliberately future-dated: the seed records nothing for a term that has
+not opened, so that file imports once Term 3 begins on 2027-01-04.
 
 ### Upload the workbook, not the CSV
 
@@ -124,6 +153,8 @@ through the real API and proves the five capabilities (ingestion, at-risk run,
 read-back, recommendations, batch history, the two-batch academic trend, and a
 per-student risk series over time). `apps/data_import/tests_deped_forms.py`
 covers form recognition, malformed-form rejection and `.xlsm` acceptance;
+`apps/data_import/tests_term_datasets.py` imports a per-term attendance file and
+a per-term grades file and checks the rows land in the right term;
 `apps/data_import/tests_shipped_files.py` covers the smaller manual-QA files
 below.
 
