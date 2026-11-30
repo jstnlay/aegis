@@ -10,7 +10,7 @@ mapped, and stored in the Guidance DB.
 Accepted columns::
 
     student_id         (required)  StudentProfile.student_id school code
-    session_date       (required)  YYYY-MM-DD (not in the future)
+    session_date       (required)  YYYY-MM-DD
     session_time       (required)  HH:MM (24-hour)
     session_type       (required)  individual_counseling | group |
                                    parent_conference | follow_up
@@ -19,7 +19,7 @@ Accepted columns::
     session_notes      (required)  free text, non-empty
     priority_level     (required)  high | medium | low
     recommendations    (optional)  free text
-    next_session_date  (optional)  YYYY-MM-DD (may be in the future)
+    next_session_date  (optional)  YYYY-MM-DD
     status             (optional)  ongoing | completed | follow_up
                                    (defaults to ongoing)
 
@@ -28,16 +28,12 @@ server-controlled, mirroring the attendance importer's rule for
 ``recorded_by``.  A client-supplied counselor would let an upload forge who
 conducted a session.  Re-uploading a session for the same student, date and
 time updates that record in place and keeps its existing counselor.
-
-The ``session_date`` future-date rule mirrors ``BehavioralNote.clean()`` in
-the same app rather than inventing a new one.
 """
 
 from datetime import datetime
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.utils import timezone
 
 from ..constants import ImportErrorCode, RecordStatus
 from .base import (
@@ -168,7 +164,7 @@ class GuidanceRecordsImporter:
             )
 
         student = memo(self.cache, ("student", student_id), lambda: self._resolve_student(student_id))
-        session_date = self._resolve_date(date_raw, future_allowed=False)
+        session_date = self._resolve_date(date_raw)
         session_time = self._resolve_time(time_raw)
         self._resolve_choice(
             type_raw, _VALID_SESSION_TYPES, ImportErrorCode.INVALID_SESSION_TYPE,
@@ -191,7 +187,7 @@ class GuidanceRecordsImporter:
 
         next_session_raw = column_value(row, "next_session_date")
         next_session_date = (
-            self._resolve_date(next_session_raw, future_allowed=True)
+            self._resolve_date(next_session_raw)
             if next_session_raw
             else None
         )
@@ -327,18 +323,13 @@ class GuidanceRecordsImporter:
                 ImportErrorCode.INVALID_STUDENT, "Invalid student identifier."
             )
 
-    def _resolve_date(self, raw, *, future_allowed):
+    def _resolve_date(self, raw):
         try:
             parsed = datetime.strptime(raw, "%Y-%m-%d").date()
         except (ValueError, TypeError):
             raise RowError(
                 ImportErrorCode.INVALID_SESSION_DATE,
                 "Dates must use the YYYY-MM-DD format.",
-            )
-        if not future_allowed and parsed > timezone.localdate():
-            raise RowError(
-                ImportErrorCode.INVALID_SESSION_DATE,
-                "session_date cannot be in the future.",
             )
         return parsed
 

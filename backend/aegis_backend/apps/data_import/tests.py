@@ -2238,7 +2238,11 @@ class AttendanceImportDomainTest(AttendanceImportApiTest):
         self.assertEqual(rec.status, RecordStatus.ERROR)
         self.assertEqual(AttendanceRecord.objects.count(), 0)
 
-    def test_future_date_rejected(self):
+    def test_future_date_accepted(self):
+        """
+        A date ahead of today is a legal school date: a term's data is prepared
+        and demonstrated before it begins, so the importer must not refuse it.
+        """
         future = (__import__("django").utils.timezone.localdate() +
                   __import__("datetime").timedelta(days=5)).isoformat()
         self._att_upload(
@@ -2247,9 +2251,8 @@ class AttendanceImportDomainTest(AttendanceImportApiTest):
             user=self.admin_user,
         )
         rec = ImportRecord.objects.get()
-        self.assertEqual(rec.status, RecordStatus.ERROR)
-        self.assertIn("future", rec.error_message)
-        self.assertEqual(AttendanceRecord.objects.count(), 0)
+        self.assertEqual(rec.status, RecordStatus.SUCCESS)
+        self.assertEqual(AttendanceRecord.objects.count(), 1)
 
     def test_invalid_status_rejected(self):
         self._att_upload(
@@ -3614,13 +3617,13 @@ class GuidanceRecordsImportTest(DataImportApiBase):
         self.assertEqual(record.status, RecordStatus.ERROR)
         self.assertIn("No student found with student_id", record.error_message)
 
-    def test_future_session_date_rejected(self):
+    def test_future_session_date_accepted(self):
+        """A session can be recorded ahead of today; the date is not the guard
+        that keeps a term's data out."""
+        self._assign_counselor()
         job = self._upload_rows([self._row(session_date="2099-01-01")])
         record = job.records.get()
-        self.assertEqual(record.status, RecordStatus.ERROR)
-        self.assertEqual(
-            record.error_message, "session_date cannot be in the future."
-        )
+        self.assertEqual(record.status, RecordStatus.SUCCESS)
 
     def test_malformed_date_rejected(self):
         job = self._upload_rows([self._row(session_date="next tuesday")])

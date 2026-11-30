@@ -10,7 +10,7 @@ Accepted columns::
 
     student_id   (required)  StudentProfile.student_id school code
     section      (required)  section name ("Grade 8 - Bonifacio") or UUID
-    date         (required)  YYYY-MM-DD (not in the future)
+    date         (required)  YYYY-MM-DD
     status       (required)  present | late | absent
 
 ``recorded_by`` is FORBIDDEN: attribution is always server-controlled and
@@ -26,9 +26,7 @@ runs only AFTER the record is committed and any notification failure is
 swallowed, so it can never roll back or fail a validated row.
 """
 
-from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.utils import timezone
 
 from apps.attendance.models import AttendanceRecord
 from apps.academics.models import AcademicYear, Enrollment, SubjectAssignment
@@ -208,15 +206,7 @@ class AttendanceImporter:
             # The selected term wins; without one the model derives it from
             # the date, so a legacy import still lands in the right term.
             record_obj.term = self.job.term
-            # save() runs full_clean(), which rejects future dates (domain
-            # rule).
-            try:
-                record_obj.save()
-            except ValidationError:
-                raise RowError(
-                    ImportErrorCode.INVALID_ATTENDANCE_DATE,
-                    "Attendance date cannot be in the future.",
-                )
+            record_obj.save()
 
         record.status = RecordStatus.SUCCESS
         record.mapped_to_model = "AttendanceRecord"
@@ -313,11 +303,6 @@ class AttendanceImporter:
             raise RowError(
                 ImportErrorCode.INVALID_ATTENDANCE_DATE,
                 "date must use the YYYY-MM-DD format.",
-            )
-        if parsed > timezone.localdate():
-            raise RowError(
-                ImportErrorCode.INVALID_ATTENDANCE_DATE,
-                "Attendance date cannot be in the future.",
             )
         return parsed
 

@@ -268,44 +268,14 @@ function NewConsultationDialog({
   const [notes, setNotes] = useState("")
   const [priority, setPriority] = useState<ConsultationPriority>("medium")
   const [nextSessionDate, setNextSessionDate] = useState("")
-  /*
-   * Errors stay hidden until the first submit attempt: showing "cannot be in
-   * the future" the moment a date is typed would fire before the time field is
-   * filled and before the reader has said they are done.
-   */
+  // Errors stay hidden until the first submit attempt, so a half-filled form
+  // does not shout before the reader has finished.
   const [attempted, setAttempted] = useState(false)
 
   const roster = rosterQuery.data ?? []
   // `validate_session_notes` rejects a blank value, so the form mirrors that
   // instead of letting the server 400 on an avoidable field.
   const notesBlank = notes.trim().length === 0
-
-  /*
-   * A consultation documents a session that already happened, so a future
-   * date/time is not a valid record. Past dates are valid and must stay valid:
-   * counselors enter sessions after the fact. (Cycle-3 TC-GUI-13 reported the
-   * missing notice, not a limit on backdating.)
-   *
-   * "Now" is sampled once, when the reader submits: `Date.now()` in a render
-   * body is impure, and a message that appeared as the clock moved would be
-   * worse than one shown on the attempt that failed.
-   */
-  function futureSessionMessage(at: Date | null, now: number): string | null {
-    if (!at || Number.isNaN(at.getTime()) || at.getTime() <= now) {
-      return null
-    }
-    return "Session date and time cannot be in the future."
-  }
-
-  const sessionAt =
-    sessionDate && sessionTime
-      ? new Date(`${sessionDate}T${sessionTime}`)
-      : null
-  const [submittedAt, setSubmittedAt] = useState<number | null>(null)
-  const futureSessionError =
-    attempted && submittedAt !== null
-      ? futureSessionMessage(sessionAt, submittedAt)
-      : null
 
   /*
    * ISO `YYYY-MM-DD` sorts correctly as text, so no Date is needed. Equal dates
@@ -322,11 +292,7 @@ function NewConsultationDialog({
   // Required-field errors. The submit stays enabled so pressing it explains
   // what is missing; a disabled button cannot be pressed to discover why.
   const studentError = attempted && !studentId ? "Select a student." : null
-  const dateError = attempted
-    ? !sessionDate
-      ? "Choose the session date."
-      : futureSessionError
-    : null
+  const dateError = attempted && !sessionDate ? "Choose the session date." : null
   const timeError =
     attempted && !sessionTime ? "Choose the session time." : null
   const notesError =
@@ -343,15 +309,7 @@ function NewConsultationDialog({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setAttempted(true)
-    /*
-     * The attempt is stamped so the render compares against the moment the
-     * reader pressed the button; `Date.now()` in a render body is rejected by
-     * the hooks rules, and reading it here costs one reading per attempt.
-     */
-    const submittedAtMs = new Date().getTime()
-    setSubmittedAt(submittedAtMs)
     if (!studentId || !sessionDate || !sessionTime || notesBlank) return
-    if (futureSessionMessage(sessionAt, submittedAtMs)) return
     if (nextBeforeSession) return
     try {
       await create.mutateAsync({
@@ -451,8 +409,7 @@ function NewConsultationDialog({
               `Field` rather than a hand-rolled label+`Input` pair: it renders
               the asterisk outside the label and sets `aria-required` itself, so
               the accessible name stays the field name. It also owns the error
-              wiring — `aria-invalid` plus `aria-describedby` on the control —
-              which the future-date rule needs.
+              wiring — `aria-invalid` plus `aria-describedby` on the control.
             */}
             <Field
               label="Session date"
@@ -462,15 +419,13 @@ function NewConsultationDialog({
               value={sessionDate}
               onChange={setSessionDate}
               error={dateError}
-              hint="Past dates are accepted: record the session after it happens."
+              hint="Past and future dates are both accepted."
             />
             {/*
               The session time stays hand-rolled: `Field` accepts only
               "text" | "date" | "number", and a `type="time"` control must not be
               silently downgraded to a text input. Marked the same way by hand —
-              asterisk outside the label, `aria-required` on the control — and
-              hand-wired to the same error node the date field is described by,
-              because the future-date rule is a property of the pair.
+              asterisk outside the label, `aria-required` on the control.
             */}
             <div className="space-y-1.5">
               <div className="flex items-center gap-1">
@@ -483,17 +438,9 @@ function NewConsultationDialog({
                 id="consultation-time"
                 type="time"
                 aria-required="true"
-                aria-invalid={
-                  timeError || (attempted && futureSessionError)
-                    ? "true"
-                    : undefined
-                }
+                aria-invalid={timeError ? "true" : undefined}
                 aria-describedby={
-                  timeError
-                    ? "consultation-time-error"
-                    : attempted && futureSessionError
-                      ? "consultation-date-error"
-                      : undefined
+                  timeError ? "consultation-time-error" : undefined
                 }
                 value={sessionTime}
                 onChange={(event) => setSessionTime(event.target.value)}

@@ -101,11 +101,23 @@ class ShippedImportFilesTest(TestCase):
         self.assertEqual((job.processed_rows, job.error_rows), (0, 5), job.error_log)
 
     def test_grades_workbook_uses_school_keys(self):
+        # The seed writes a Term 3 grade per learner and subject, so the two
+        # rows this file carries already exist.  Remove them first, so the
+        # upload is what creates them (the second run then proves the update).
+        Grade.objects.filter(
+            grading_period__name="Term 3",
+            student__student_id__in=("AEGIS-QA-S0026", "AEGIS-QA-S0027"),
+            subject_assignment__subject__code="ENG-8",
+        ).delete()
         before = Grade.objects.count()
         job = self._upload("grades-import.xlsx", "grades")
         self.assertEqual((job.processed_rows, job.error_rows), (2, 0), job.error_log)
         self.assertEqual(Grade.objects.count(), before + 2)
-        new_grades = Grade.objects.filter(grading_period__name="Term 3")
+        new_grades = Grade.objects.filter(
+            grading_period__name="Term 3",
+            student__student_id__in=("AEGIS-QA-S0026", "AEGIS-QA-S0027"),
+            subject_assignment__subject__code="ENG-8",
+        )
         codes = {g.subject_assignment.subject.code for g in new_grades}
         self.assertEqual(codes, {"ENG-8"}, codes)
         periods = {g.grading_period.name for g in new_grades}

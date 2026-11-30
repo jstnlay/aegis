@@ -137,8 +137,8 @@ The credentials from the local run exist only in the local database. The
 Render build creates the QA accounts and the synthetic dataset
 (`render.yaml`), but it never runs the client import, so the deployed
 service has no client learner, no client section and no parent login yet.
-A learner email from the local CSV therefore answers "No active account
-found with the given credentials".
+A learner email from the local CSV therefore answers "Incorrect email or
+password. Check both and try again."
 
 Load the client data into the deployed database once, from this checkout,
 by pointing the settings at it. Take the host, user and password from the

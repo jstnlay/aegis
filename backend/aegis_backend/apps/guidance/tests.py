@@ -226,7 +226,8 @@ class BehavioralNoteModelTest(GuidanceTestBase):
         actual = {choice[0] for choice in BehavioralNote.NoteType.choices}
         self.assertEqual(actual, expected)
 
-    def test_future_date_rejected(self):
+    def test_future_date_accepted(self):
+        """A note may be dated ahead; the date is not what bounds a term."""
         note = BehavioralNote(
             student=self.student_profile,
             recorded_by=self.faculty_profile,
@@ -234,8 +235,7 @@ class BehavioralNoteModelTest(GuidanceTestBase):
             note_text="Great work.",
             date_recorded=self.today + timedelta(days=1),
         )
-        with self.assertRaises(ValidationError):
-            note.full_clean()
+        note.full_clean()
 
     def test_empty_note_text_rejected(self):
         note = BehavioralNote(
@@ -516,7 +516,7 @@ class BehavioralNoteCreateTest(GuidanceTestBase):
         )
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_future_date_rejected(self):
+    def test_future_date_accepted(self):
         response = self.client.post(
             "/api/v1/guidance/behavioral-notes/",
             {
@@ -527,7 +527,7 @@ class BehavioralNoteCreateTest(GuidanceTestBase):
             },
             format="json",
         )
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
 
 class BehavioralNoteImmutableTest(GuidanceTestBase):

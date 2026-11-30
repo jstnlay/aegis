@@ -412,12 +412,10 @@ describe("AttendancePage (faculty)", () => {
     expect(screen.getByLabelText(/Date/i)).toHaveValue("")
   })
 
-  it("caps the date input at today so future dates cannot be chosen", async () => {
+  it("lets a future date be chosen for attendance", async () => {
     renderPage()
     const dateInput = await screen.findByLabelText(/Date/i)
-    const today = new Date()
-    const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`
-    expect(dateInput).toHaveAttribute("max", iso)
+    expect(dateInput).not.toHaveAttribute("max")
   })
 
   it("surfaces a duplicate student/date conflict from the backend", async () => {

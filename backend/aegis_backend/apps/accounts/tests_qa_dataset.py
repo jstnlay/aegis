@@ -52,6 +52,7 @@ from apps.accounts.models import (
     StudentProfile,
 )
 from apps.academics.models import (
+    AcademicTerm,
     AcademicYear,
     Enrollment,
     Grade,
@@ -169,6 +170,24 @@ class SeedDatasetTestCase(TestCase):
                 ("Term 2", 2, date(2026, 9, 16), date(2026, 12, 18)),
                 ("Term 3", 3, date(2027, 1, 4), date(2027, 4, 8)),
             ],
+        )
+
+    def test_academic_terms_mirror_the_grading_periods(self):
+        """The global term filter is seeded, one term per grading period, so a
+        fresh deployment has Term 1/2/3 to pick and grades can be tagged."""
+        terms = list(
+            AcademicTerm.objects.filter(academic_year=ACADEMIC_YEAR_NAME).order_by(
+                "name"
+            )
+        )
+        self.assertEqual(
+            [(term.name, term.start_date, term.end_date) for term in terms],
+            [(name, start, end) for name, _o, start, end in seed_module.GRADING_PERIODS],
+        )
+        self.assertEqual(AcademicTerm.objects.filter(is_active=True).count(), 1)
+        self.assertFalse(
+            Grade.objects.filter(term__isnull=True).exists(),
+            "a seeded grade was left untagged by the term filter",
         )
 
     def test_no_term_4_and_no_quarter_rows_exist(self):
@@ -602,7 +621,7 @@ class SeedDatasetTestCase(TestCase):
     def test_every_grade_satisfies_the_sec_013_integrity_rules(self):
         """Grade.clean() requires the grading period to share the subject
         assignment's academic year, and an active enrollment in that section.
-        Asserting it in bulk keeps this test cheap over ~1600 grades."""
+        Asserting it in bulk keeps this test cheap over ~2400 grades."""
         mismatched = Grade.objects.exclude(
             grading_period__academic_year_id=F("subject_assignment__academic_year_id")
         )
@@ -629,12 +648,14 @@ class SeedDatasetTestCase(TestCase):
             "that section",
         )
 
-    def test_grades_exist_only_for_periods_that_have_opened(self):
-        future = Grade.objects.filter(grading_period__start_date__gt=self.today)
-        self.assertFalse(
-            future.exists(),
-            "a grade was seeded for a grading period that has not started",
-        )
+    def test_grades_exist_for_every_period_including_terms_not_yet_started(self):
+        """Term 3 is prepared before it begins: a future start date must not
+        leave a term without data."""
+        for period in GradingPeriod.objects.all():
+            self.assertTrue(
+                Grade.objects.filter(grading_period=period).exists(),
+                f"no grades were seeded for {period.name}",
+            )
 
     def test_closed_terms_are_finalized_and_no_open_term_is(self):
         closed = GradingPeriod.objects.filter(end_date__lt=self.today)
@@ -1245,7 +1266,7 @@ class SeedHelperTestCase(TestCase):
 
 #: Dates the lifecycle is asserted at, chosen to land inside a different term so
 #: the date-driven transition is proven rather than assumed:
-#:   2026-10-03 -> Term 1 closed, Term 2 open,  Term 3 not started
+#:   2026-10-03 -> Term 1 closed; Term 2 and the not-yet-started Term 3 open
 #:   2027-02-15 -> Term 1 closed, Term 2 closed, Term 3 open
 #:   2027-05-01 -> all three closed
 LIFECYCLE_DATES = (date(2026, 10, 3), date(2027, 2, 15), date(2027, 5, 1))
@@ -1285,55 +1306,44 @@ class SeedTermLifecycleTestCase(TestCase):
 
         for name, (_start, end) in periods.items():
             statuses = self._statuses(name)
-            if _start > today:
-                # A term that has not begun must have no grades at all, and in
-                # particular no finalized ones.
-                self.assertEqual(
-                    statuses,
-                    set(),
-                    f"{name} starts after {today} but already has grades: {statuses}",
-                )
-                self.assertFalse(
-                    Grade.objects.filter(
-                        grading_period=self._period(name),
-                        status=Grade.StatusChoices.FINALIZED,
-                    ).exists(),
-                    f"{name} has not started but holds finalized grades",
-                )
-            elif end < today:
+            if end < today:
                 self.assertEqual(
                     statuses,
                     {Grade.StatusChoices.FINALIZED},
                     f"{name} closed before {today} but holds {statuses}",
                 )
             else:
-                # An open term carries pending encoding work, never finalized.
+                # Every term that has not closed is open, including one whose
+                # dates are still ahead: it carries pending encoding work and is
+                # never finalized early.
                 self.assertEqual(
                     statuses,
                     {Grade.StatusChoices.DRAFT, Grade.StatusChoices.SUBMITTED},
                     f"{name} is open on {today} but holds {statuses}",
                 )
 
-        expected_total = subject_count * TOTAL_STUDENTS * sum(
-            1 for start, _end in (periods.values()) if start <= today
-        )
+        expected_total = subject_count * TOTAL_STUDENTS * len(periods)
         self.assertEqual(
             Grade.objects.count(),
             expected_total,
-            f"grade count on {today} does not match the number of opened terms",
+            f"grade count on {today} does not match the term count",
         )
 
-    def test_lifecycle_on_2026_10_03_term1_final_term2_pending_term3_empty(self):
-        """The QA reference date: Term 1 closed, Term 2 open, Term 3 unopened."""
+    def test_lifecycle_on_2026_10_03_term1_final_terms_2_and_3_pending(self):
+        """Term 1 closed; Term 2 and the not-yet-started Term 3 both open."""
         self._seed_as_of(date(2026, 10, 3))
         self.assertEqual(self._statuses("Term 1"), {Grade.StatusChoices.FINALIZED})
         self.assertEqual(
             self._statuses("Term 2"),
             {Grade.StatusChoices.DRAFT, Grade.StatusChoices.SUBMITTED},
         )
-        self.assertEqual(self._statuses("Term 3"), set())
-        # 100 students x 8 learning areas x (1 closed + 1 open) term.
-        self.assertEqual(Grade.objects.count(), 1600)
+        # Term 3 has not started, but its data is prepared and it stays open.
+        self.assertEqual(
+            self._statuses("Term 3"),
+            {Grade.StatusChoices.DRAFT, Grade.StatusChoices.SUBMITTED},
+        )
+        # 100 students x 8 learning areas x 3 terms.
+        self.assertEqual(Grade.objects.count(), 2400)
         self.assertEqual(
             Grade.objects.filter(
                 grading_period=self._period("Term 1"),
@@ -1343,6 +1353,9 @@ class SeedTermLifecycleTestCase(TestCase):
         )
         self.assertEqual(
             Grade.objects.filter(grading_period=self._period("Term 2")).count(), 800
+        )
+        self.assertEqual(
+            Grade.objects.filter(grading_period=self._period("Term 3")).count(), 800
         )
         self._assert_lifecycle(date(2026, 10, 3))
 
@@ -1477,16 +1490,16 @@ class SeedLegacyQuarterReconciliationTestCase(TestCase):
         )
         self.assertEqual(Grade.objects.count(), len(triples))
 
-        # The legacy two graded quarters collapse onto Term 1 and Term 2, so the
-        # row count is unchanged and no grade is lost.
-        self.assertEqual(Grade.objects.count(), 1600)
+        # The legacy two graded quarters collapse onto Term 1 and Term 2 without
+        # loss, and the seed adds Term 3 now that every term carries grades.
+        self.assertEqual(Grade.objects.count(), 2400)
         by_term = {
             period.name: Grade.objects.filter(grading_period=period).count()
             for period in GradingPeriod.objects.filter(academic_year=year)
         }
         self.assertEqual(by_term["Term 1"], 800)
         self.assertEqual(by_term["Term 2"], 800)
-        self.assertEqual(by_term["Term 3"], 0)
+        self.assertEqual(by_term["Term 3"], 800)
 
     def test_reconciliation_repairs_statuses_to_match_the_current_calendar(self):
         """Term 1 is closed on the QA reference date, so the legacy finalized

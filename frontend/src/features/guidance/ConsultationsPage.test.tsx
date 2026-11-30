@@ -486,7 +486,7 @@ describe("ConsultationsPage", () => {
     await waitFor(() => expect(mockedPost).toHaveBeenCalled())
   })
 
-  it("refuses a session dated in the future and names the reason (TC-GUI-13)", async () => {
+  it("accepts a session dated in the future (TC-GUI-13)", async () => {
     mockedPost.mockResolvedValue({ data: makeConsultation() } as never)
 
     renderPage()
@@ -498,9 +498,9 @@ describe("ConsultationsPage", () => {
     await chooseStudent(dialog, /Ana Reyes/)
 
     /*
-     * A date one day ahead cannot collide with the recorded sessions, and the
-     * rejected value is a valid date the backend would have accepted — the
-     * Cycle-3 log's point was that nothing stopped it.
+     * A session may be prepared ahead of the day it happens, so a future date
+     * is a legal record. Only a next session that precedes the session it
+     * follows is refused.
      */
     const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
     const tomorrowIso = [
@@ -519,24 +519,16 @@ describe("ConsultationsPage", () => {
       target: { value: "Notes." },
     })
 
-    /*
-     * The message is not shown before the first submit attempt. The submit
-     * stays enabled; pressing it is what reveals the rule and blocks the call.
-     */
-    expect(
-      within(dialog).queryByText(/cannot be in the future/i)
-    ).not.toBeInTheDocument()
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create consultation" })
+    )
 
-    const submit = within(dialog).getByRole("button", {
-      name: "Create consultation",
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledWith(
+        "/guidance/consultations/",
+        expect.objectContaining({ session_date: tomorrowIso })
+      )
     })
-    expect(submit).toBeEnabled()
-    fireEvent.click(submit)
-
-    expect(
-      await within(dialog).findByText(/cannot be in the future/i)
-    ).toBeInTheDocument()
-    expect(mockedPost).not.toHaveBeenCalled()
   })
 
   it("refuses a next session earlier than the session itself (TC-GUI-13)", async () => {

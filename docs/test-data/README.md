@@ -32,9 +32,9 @@ find:
 - **grades-sf9-term-2-\<section\>.xlsx** / **grades-sf9-term-3-\<section\>.xlsx**
   — one term each, 200 rows per section. The same scores as the combined and
   legacy files for that term (same seed), just scoped to a single grading
-  period so a tester can import one term at a time. Term 2 is the open term
-  the importer updates in place; Term 3 has no seeded grades, so it creates
-  them.
+  period so a tester can import one term at a time. Term 2 and Term 3 are both
+  open, so the importer updates the seeded rows in place; the finalized Term 1
+  is the one it refuses to touch.
 - **attendance-sf2-\<section\>.xlsm** — 125 rows per section (25 learners × 5
   school days in the week of 2026-09-07, inside Term 1). The weak band carries
   more absences and tardies.
@@ -59,8 +59,9 @@ Upload a per-term file with that term selected on the import form, so its rows
 are tagged with the term rather than the active one. Term 1 is **finalized** in
 the seeded school, so the importer locks a Term 1 grades re-upload
 (`FINALIZED_GRADE_LOCKED`); attendance has no such lock. The Term 3 attendance
-week is deliberately future-dated: the seed records nothing for a term that has
-not opened, so that file imports once Term 3 begins on 2027-01-04.
+week is dated ahead of today on purpose: a date does not gate a term, so the
+file imports now, and the seed grades Term 3 too rather than leaving the next
+term empty until it opens.
 
 ### Upload the workbook, not the CSV
 
@@ -165,6 +166,12 @@ The files name records the way a school does: `section` is
 `Term 3`. No UUID has to be copied from anywhere. Upload each file as it
 ships.
 
+The seeded school also carries the three global terms (**Term 1**, **Term 2**,
+**Term 3**) the header **term selector** lists, so nothing has to be created
+before an upload. The selector opens on the current term; set it to the term a
+file belongs to (for the Term 3 files, **Term 3**) before uploading, so the rows
+are tagged with that term rather than the active one.
+
 A bare section name (`Bonifacio`) works too. If a name matches more than one
 section, the row is rejected and the message asks for the full form or the
 UUID; the importer never guesses.
@@ -223,7 +230,7 @@ re-uploading is safe, and it corrects the same records.
 | --- | --- | --- |
 | 1 | `AEGIS-QA-S9999` | No student found with that student_id |
 | 2 | `status` = `maybe` | status must be one of: absent, late, present |
-| 3 | `date` = `2027-01-04` | Attendance date cannot be in the future |
+| 3 | `section` = `Grade 12 - Nowhere` | No section matches … for the current academic year |
 | 4 | `date` = `06/15/2026` | date format rejected (needs `YYYY-MM-DD`) |
 | 5 | `section` blank | section is required |
 
@@ -233,9 +240,9 @@ re-uploading is safe, and it corrects the same records.
   weeks, so a valid import cannot collide with seeded records. If the app
   shows a different status afterwards, that student and date was already on
   record and the upload updated it.
-- Grades use **Term 3**, which starts 2027-01-04. Term 1 and Term 2 already
-  hold a grade for every student and subject, so a Term 3 file creates new
-  records and a second run proves the update path.
+- Grades use **Term 3**, which starts 2027-01-04. Every term already holds a
+  grade for every student and subject, so a Term 3 file updates the seeded rows
+  in place, and a second run proves the update path again.
 - Guidance sessions use students `AEGIS-QA-S0026`, `S0027` and `S0003`, all of
   whom carry a seeded risk alert. The importer attributes the session to the
   student's assigned counselor and rejects the row when no counselor is on

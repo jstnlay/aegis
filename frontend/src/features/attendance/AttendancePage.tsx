@@ -484,14 +484,6 @@ function AttendanceRecordRow({ record }: { record: AttendanceRecord }) {
   )
 }
 
-/** Today as `YYYY-MM-DD` in local time, matching the `<input type="date">` value format. */
-function todayIso(): string {
-  const now = new Date()
-  const month = String(now.getMonth() + 1).padStart(2, "0")
-  const day = String(now.getDate()).padStart(2, "0")
-  return `${now.getFullYear()}-${month}-${day}`
-}
-
 function FacultyAttendance() {
   const recordsQuery = useAttendanceRecords()
   const sectionsQuery = useSections()
@@ -527,9 +519,6 @@ function FacultyAttendance() {
     recordSectionId
   )
 
-  // Evaluated once per mount, not per render, so a re-render mid-form cannot
-  // shift the ceiling under a date the user already picked.
-  const [maxDate] = useState(todayIso)
   const [bulkState, setBulkState] = useState<{
     running: boolean
     done: number
@@ -660,7 +649,6 @@ function FacultyAttendance() {
                 <Input
                   id="attendance-date"
                   type="date"
-                  max={maxDate}
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
                 />

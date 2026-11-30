@@ -190,9 +190,8 @@ ATTENDANCE_WEEKDAYS = 5
 #:     Term 2  2026-09-16 .. 2026-12-18
 #:     Term 3  2027-01-04 .. 2027-04-08
 #:
-#: The seed treats a term that has not opened as having no data, so the Term 3
-#: attendance week is deliberately shipped even though it is in the future and
-#: cannot be uploaded until that term begins; the other two import today.
+#: A date does not gate a term, so the Term 3 week is shipped even though it is
+#: still ahead of today: the file uploads now, and the seed grades Term 3 too.
 ATTENDANCE_TERM_WEEKS = (
     # (term name, term number, Monday of the week, attendance seed prefix)
     ("Term 1", 1, ATTENDANCE_MONTH, "attendance"),

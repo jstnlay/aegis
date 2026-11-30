@@ -9,7 +9,6 @@ Faculty records behavioral notes. Guidance manages all other records.
 
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.utils import timezone
 
 from core.fields import EncryptedTextField
 from core.models import TimestampedModel
@@ -56,10 +55,6 @@ class BehavioralNote(TimestampedModel):
         )
 
     def clean(self):
-        if self.date_recorded and self.date_recorded > timezone.localdate():
-            raise ValidationError(
-                {"date_recorded": "Date recorded cannot be in the future."}
-            )
         if self.note_text is not None and not self.note_text.strip():
             raise ValidationError({"note_text": "Note text cannot be empty."})
 

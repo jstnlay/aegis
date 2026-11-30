@@ -179,7 +179,7 @@ _TEMPLATES: dict[str, dict[str, tuple[bool, str]]] = {
     ImportType.ATTENDANCE: {
         "student_id": (True, "Student's school code, as shown in the Students export."),
         "section": (True, "Section name, e.g. Grade 8 - Bonifacio (or its UUID)."),
-        "date": (True, "Attendance date, YYYY-MM-DD. Cannot be in the future."),
+        "date": (True, "Attendance date, YYYY-MM-DD."),
         "status": (True, "One of: present, late, absent."),
     },
     ImportType.STUDENTS: {
@@ -196,7 +196,7 @@ _TEMPLATES: dict[str, dict[str, tuple[bool, str]]] = {
     },
     ImportType.GUIDANCE_RECORDS: {
         "student_id": (True, "Student's school code, as shown in the Students export."),
-        "session_date": (True, "Session date, YYYY-MM-DD. Cannot be in the future."),
+        "session_date": (True, "Session date, YYYY-MM-DD."),
         "session_time": (True, "Session time, 24-hour HH:MM."),
         "session_type": (
             True,

@@ -32,6 +32,7 @@ from apps.accounts.management.commands.provision_client_school import (
 )
 from apps.accounts.management.commands.provision_qa_accounts import PASSWORD_ENV_VAR
 from apps.academics.models import (
+    AcademicTerm,
     AcademicYear,
     GradeLevel,
     GradingPeriod,
@@ -115,6 +116,7 @@ class ClientSchoolStructureTest(ClientSchoolTestCase):
             Section.objects.count(),
             SubjectAssignment.objects.count(),
             FacultyProfile.objects.count(),
+            AcademicTerm.objects.count(),
         )
 
         run_provision(stdout=io.StringIO())
@@ -124,6 +126,7 @@ class ClientSchoolStructureTest(ClientSchoolTestCase):
                 Section.objects.count(),
                 SubjectAssignment.objects.count(),
                 FacultyProfile.objects.count(),
+                AcademicTerm.objects.count(),
             ),
             before,
         )
@@ -159,6 +162,18 @@ class ClientSchoolStructureTest(ClientSchoolTestCase):
             )
         )
         self.assertEqual(names, {"Term 1", "Term 2", "Term 3"})
+
+    def test_it_creates_the_academic_terms_the_dashboards_filter_by(self):
+        """The header term selector reads AcademicTerm; the three must exist."""
+        run_provision(stdout=io.StringIO())
+
+        names = set(
+            AcademicTerm.objects.filter(academic_year="2026-2027").values_list(
+                "name", flat=True
+            )
+        )
+        self.assertEqual(names, {"Term 1", "Term 2", "Term 3"})
+        self.assertEqual(AcademicTerm.objects.filter(is_active=True).count(), 1)
 
 
 class ClientSchoolLoginTest(ClientSchoolTestCase):

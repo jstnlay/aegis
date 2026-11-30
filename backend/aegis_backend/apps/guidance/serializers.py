@@ -45,15 +45,6 @@ class BehavioralNoteSerializer(serializers.ModelSerializer):
         )
         read_only_fields = ("id", "recorded_by", "created_at", "updated_at")
 
-    def validate_date_recorded(self, value):
-        from django.utils import timezone
-
-        if value > timezone.localdate():
-            raise serializers.ValidationError(
-                "Date recorded cannot be in the future."
-            )
-        return value
-
     def validate_note_text(self, value):
         if not value or not value.strip():
             raise serializers.ValidationError("Note text cannot be empty.")

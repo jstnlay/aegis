@@ -742,7 +742,6 @@ function NotesCard() {
                 id="behavioral-note-date"
                 type="date"
                 value={dateRecorded}
-                max={today()}
                 onChange={(event) => {
                   setDateRecorded(event.target.value)
                   resetMessage()

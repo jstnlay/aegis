@@ -387,11 +387,10 @@ describe("FacultyAdvisoryPage blank rejection (TC-FAC-08)", () => {
   })
 
   it("surfaces the server's own field validation when it rejects the save", async () => {
-    // The serializer refuses a future date; the client mirrors the date input's
-    // `max`, but a stale tab or clock skew means the server stays the
-    // authority and its message must be the one the user sees.
+    // The server stays the authority on field validation; its message is the
+    // one the user must see, whatever the client mirrored.
     mockedPost.mockRejectedValue(
-      validationError("date_recorded", "Date recorded cannot be in the future.")
+      validationError("note_text", "Note text cannot be empty.")
     )
     await renderLoadedPage()
 
@@ -406,7 +405,7 @@ describe("FacultyAdvisoryPage blank rejection (TC-FAC-08)", () => {
     )
 
     const alert = await screen.findByRole("alert")
-    expect(alert).toHaveTextContent("Date recorded cannot be in the future.")
+    expect(alert).toHaveTextContent("Note text cannot be empty.")
     await waitFor(() => expect(mockedPost).toHaveBeenCalled())
   })
 })

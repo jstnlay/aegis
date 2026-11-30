@@ -5,9 +5,7 @@ Daily attendance records per student per date.
 Faculty records; students and parents view.
 """
 
-from django.core.exceptions import ValidationError
 from django.db import models
-from django.utils import timezone
 
 from core.models import TimestampedModel
 
@@ -68,12 +66,6 @@ class AttendanceRecord(TimestampedModel):
         return (
             f"{self.student} — {self.get_status_display()} on {self.date}"
         )
-
-    def clean(self):
-        if self.date and self.date > timezone.localdate():
-            raise ValidationError(
-                {"date": "Attendance date cannot be in the future."}
-            )
 
     def save(self, *args, **kwargs):
         if self.term_id is None and self.date:

@@ -197,15 +197,16 @@ class AttendanceRecordModelTest(AttendanceTestBase):
         actual = {choice[0] for choice in AttendanceRecord.Status.choices}
         self.assertEqual(actual, expected)
 
-    def test_future_date_rejected(self):
+    def test_future_date_accepted(self):
+        """A school date ahead of today is legal: a term's data is prepared
+        before the term begins."""
         record = AttendanceRecord(
             student=self.student_profile, section=self.section_a,
             date=self.today + timedelta(days=1),
             status=AttendanceRecord.Status.PRESENT,
             recorded_by=self.faculty_profile,
         )
-        with self.assertRaises(ValidationError):
-            record.full_clean()
+        record.full_clean()
 
     def test_today_date_allowed(self):
         record = AttendanceRecord(
@@ -345,7 +346,7 @@ class FacultyRecordTest(AttendanceTestBase):
         )
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
 
-    def test_faculty_create_future_date_returns_400(self):
+    def test_faculty_create_future_date_is_accepted(self):
         response = self.client.post(
             "/api/v1/attendance/records/",
             {
@@ -356,7 +357,7 @@ class FacultyRecordTest(AttendanceTestBase):
             },
             format="json",
         )
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
 
     def test_faculty_create_student_not_enrolled_returns_400(self):
         response = self.client.post(

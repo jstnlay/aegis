@@ -33,7 +33,7 @@ from django.test import TestCase, TransactionTestCase
 from rest_framework.test import APIClient
 
 from apps.accounts.models import User
-from apps.academics.models import Grade
+from apps.academics.models import AcademicTerm, Grade
 from apps.attendance.models import AttendanceRecord
 from apps.data_import.constants import JobStatus
 from apps.data_import.models import ImportJob
@@ -88,7 +88,7 @@ class DatasetPipelineTest(TestCase):
     # Helpers
     # ------------------------------------------------------------------ #
 
-    def _upload(self, name, import_type, deadline_seconds=30):
+    def _upload(self, name, import_type, deadline_seconds=30, term=None):
         """
         Upload one shipped workbook and let the request finish the job.
 
@@ -111,9 +111,12 @@ class DatasetPipelineTest(TestCase):
             name, path.read_bytes(), content_type=_content_type(name)
         )
         with mock.patch.object(views_module, "IMPORT_SYNC_ROW_LIMIT", 10_000):
+            payload = {"file": upload, "import_type": import_type}
+            if term is not None:
+                payload["term_id"] = str(term.pk)
             resp = self.client.post(
                 "/api/v1/data-import/jobs/",
-                {"file": upload, "import_type": import_type},
+                payload,
                 format="multipart",
             )
         self.assertEqual(resp.status_code, 201, resp.data)
@@ -126,10 +129,10 @@ class DatasetPipelineTest(TestCase):
             job.refresh_from_db()
         return job
 
-    def _upload_dataset(self, template, import_type):
+    def _upload_dataset(self, template, import_type, term=None):
         """Upload the whole dataset: one filled workbook per section."""
         return [
-            self._upload(template.format(slug=slug), import_type)
+            self._upload(template.format(slug=slug), import_type, term=term)
             for slug in SECTION_SLUGS
         ]
 
@@ -289,10 +292,23 @@ class DatasetPipelineTest(TestCase):
 
     def test_imported_records_are_readable_via_api(self):
         """A dashboard reads back exactly what was imported."""
-        before = Grade.objects.filter(grading_period__name="Term 3").count()
-        self._upload_dataset(GRADES_FILE, "grades")
-        after = Grade.objects.filter(grading_period__name="Term 3").count()
-        self.assertEqual(after - before, EXPECTED_GRADE_ROWS)
+        # The seed already holds these Term 3 rows, so the upload updates them.
+        # Clear the tag first, then import with Term 3 selected, so the
+        # assertion proves the dataset is what tagged the rows.
+        sections = ("Bonifacio", "Mabini")
+        Grade.objects.filter(
+            grading_period__name="Term 3",
+            subject_assignment__section__name__in=sections,
+        ).update(term=None)
+        term = AcademicTerm.objects.get(name="Term 3", academic_year="2026-2027")
+
+        self._upload_dataset(GRADES_FILE, "grades", term)
+        stored = Grade.objects.filter(
+            term=term,
+            grading_period__name="Term 3",
+            subject_assignment__section__name__in=sections,
+        )
+        self.assertEqual(stored.count(), EXPECTED_GRADE_ROWS)
 
         # The objective asks for at least 50 student samples, so assert the
         # imported cohort is that wide rather than trusting the row count.

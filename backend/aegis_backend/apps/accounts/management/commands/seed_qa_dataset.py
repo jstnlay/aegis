@@ -56,10 +56,10 @@ Safety properties, all of which are covered by tests_qa_dataset.py:
   grades.
 * **Dates are legal by construction.** Nothing is written with a future
   timestamp. Attendance uses the three most recently completed Mon-Fri school
-  weeks; grades exist only for terms that have already opened, a closed term is
-  finalized while an open one stays draft/submitted, and a term that has not
-  begun gets no grades at all. A row that has gone stale since the last run is
-  corrected in place.
+  weeks. Grades exist for every term: a closed term is finalized, and any term
+  that has not yet closed -- including one whose dates are still ahead -- stays
+  draft/submitted, so next term's data can be prepared and demonstrated before
+  it begins. A row that has gone stale since the last run is corrected in place.
 
 Usage:
     python manage.py seed_qa_dataset
@@ -84,6 +84,7 @@ from apps.accounts.models import (
     StudentProfile,
 )
 from apps.academics.models import (
+    AcademicTerm,
     AcademicYear,
     Enrollment,
     Grade,
@@ -574,9 +575,8 @@ class Command(BaseCommand):
         """
         The Mon-Fri days of the ``weeks`` most recently completed school weeks.
 
-        Every day returned is strictly before today, which is what
-        ``AttendanceRecord.clean()`` requires, and the window only advances once
-        a whole week has passed.
+        The window only advances once a whole week has passed, so a re-run
+        inside the same week reuses the same days.
         """
         this_monday = self._today - timedelta(days=self._today.weekday())
         first_monday = this_monday - timedelta(weeks=weeks)
@@ -703,6 +703,11 @@ class Command(BaseCommand):
             grade_levels = self._seed_grade_levels()
             subjects = self._seed_subjects(grade_levels)
             grading_periods = self._seed_grading_periods(academic_year)
+            # The global term the dashboards filter by, one per grading period.
+            # The deploy migration (academics 0006) already creates the same
+            # rows; this keeps a QA run consistent with it and links the grades
+            # written below to their term.
+            terms = self._seed_academic_terms(grading_periods)
             # Must run after the current terms exist (it re-points onto them)
             # and before any grade is written (so grades land on terms).
             self._retire_legacy_grading_periods(academic_year, grading_periods)
@@ -713,7 +718,7 @@ class Command(BaseCommand):
             students = self._seed_students(User, grade_levels, sections)
             self._seed_enrollments(academic_year, students)
             profiles = self._seed_profiles(qa_users, staff, students)
-            self._seed_grades(students, assignments, grading_periods)
+            self._seed_grades(students, assignments, grading_periods, terms)
             self._seed_attendance(students, staff)
             self._seed_guidance(students, profiles, staff)
             self._seed_assessments(qa_users, profiles, students, sections, grading_periods)
@@ -832,6 +837,79 @@ class Command(BaseCommand):
                 )
             periods.append(period)
         return periods
+
+    def _seed_academic_terms(self, grading_periods):
+        """
+        Create the global ``AcademicTerm`` the dashboards and import form filter
+        by, and return them keyed by name.
+
+        One term per grading period, sharing its name and dates, so the term a
+        tester picks is labelled exactly like the attendance and grades datasets
+        ("Term 1", "Term 2", "Term 3"). Seeded grades are tagged from that same
+        label -- the term filter reads ``Grade.term`` -- so no separate mapping
+        is needed.
+
+        The active term is the one the school is currently in, or the next one
+        when between terms, so a page opens on a sensible term. Idempotent: a
+        re-run refreshes dates and the active flag rather than duplicating rows,
+        and it reuses the rows the deploy migration already created.
+        """
+        active_name = next(
+            (
+                name
+                for name, _order, start, end in GRADING_PERIODS
+                if start <= self._today <= end
+            ),
+            None,
+        )
+        if active_name is None:
+            active_name = next(
+                (
+                    name
+                    for name, _order, start, _end in GRADING_PERIODS
+                    if start > self._today
+                ),
+                GRADING_PERIODS[-1][0],
+            )
+
+        terms = {}
+        for period in grading_periods:
+            term, created = AcademicTerm.objects.get_or_create(
+                academic_year=ACADEMIC_YEAR_NAME,
+                name=period.name,
+                defaults={
+                    "start_date": period.start_date,
+                    "end_date": period.end_date,
+                },
+            )
+            self._tally("AcademicTerm", created)
+            stale = (
+                term.start_date != period.start_date
+                or term.end_date != period.end_date
+            )
+            if stale:
+                term.start_date = period.start_date
+                term.end_date = period.end_date
+                term.save(update_fields=["start_date", "end_date", "updated_at"])
+            terms[period.name] = term
+
+        # Exactly one active term: ``save()`` closes the previous one. Set it
+        # through the model so the partial unique constraint is honoured.
+        active = terms[active_name]
+        if not active.is_active:
+            active.is_active = True
+            active.save(update_fields=["is_active", "updated_at"])
+
+        # Attendance seeded before the terms existed carries no tag. The tag is
+        # derived from the date on save only at creation time, so backfill the
+        # backlog by the term that contains each date.
+        for term in terms.values():
+            AttendanceRecord.objects.filter(
+                term__isnull=True,
+                date__gte=term.start_date,
+                date__lte=term.end_date,
+            ).update(term=term)
+        return terms
 
     @staticmethod
     def _superseding_term(legacy_start, legacy_end):
@@ -1280,19 +1358,23 @@ class Command(BaseCommand):
             )
         return profiles
 
-    def _seed_grades(self, students, assignments, grading_periods):
+    def _seed_grades(self, students, assignments, grading_periods, terms):
         """
-        Write grades for the terms that have actually opened.
+        Write grades for every term.
 
-        ``Grade`` has no future-date validation, but a finalized score for a
-        term that has not happened would be impossible data, so each period's
-        state is derived from its own dates against today:
+        Each period's state is derived from its own end date against today:
 
-        * ``start_date > today`` -> no rows at all
-        * ``end_date < today``   -> finalized, which is what every student and
+        * ``end_date < today`` -> finalized, which is what every student and
           parent dashboard plus the guidance grade table require
-        * otherwise              -> the term is open, so rows stay
+        * otherwise            -> the term is still open, so rows stay
           draft/submitted and appear as pending work on the faculty dashboard
+
+        A term whose dates are still ahead counts as open, not empty: the school
+        prepares and demonstrates next term's data before it begins, so a
+        future start date must never hide the term.
+
+        Every row is tagged with the global term sharing its period's name, so
+        the dashboard term filter (which reads ``Grade.term``) finds it.
         """
         at_risk = {index for index, *_ in RISK_ALERT_STUDENTS}
 
@@ -1308,8 +1390,6 @@ class Command(BaseCommand):
             for code, _ in LEARNING_AREAS:
                 assignment = assignments[level_number][code]
                 for period in grading_periods:
-                    if period.start_date > self._today:
-                        continue
                     closed = period.end_date < self._today
                     score = min(
                         SCORE_CEILING,
@@ -1328,6 +1408,7 @@ class Command(BaseCommand):
                         subject_assignment=assignment,
                         grading_period=period,
                         defaults={
+                            "term": terms[period.name],
                             "score": self._decimal(score),
                             "letter_grade": letter,
                             "remarks": remark,
@@ -1341,6 +1422,13 @@ class Command(BaseCommand):
                         # row in place rather than writing a second one.
                         grade.status = status
                         grade.save(update_fields=["status", "updated_at"])
+
+        # Grades written before the terms existed carry no tag. Backfill by the
+        # period they belong to, including rows re-pointed off a legacy quarter.
+        for period in grading_periods:
+            Grade.objects.filter(term__isnull=True, grading_period=period).update(
+                term=terms[period.name]
+            )
 
     def _seed_attendance(self, students, staff):
         """Three most recently completed school weeks, recorded by the adviser."""

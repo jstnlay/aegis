@@ -11,9 +11,9 @@ with the term the file targets (``seed_qa_dataset``'s calendar:
     Term 2  2026-09-16 .. 2026-12-18
     Term 3  2027-01-04 .. 2027-04-08
 
-The seed writes ``GradingPeriod`` rows but not the ``AcademicTerm`` the import
-form selects a term from, so the test creates those; that is the only reason a
-Tester's manual run has a term to pick.
+The seed writes both the ``GradingPeriod`` rows and the ``AcademicTerm`` rows
+the import form selects a term from, so the test reads the seeded terms rather
+than creating its own; that is the same term a Tester picks in a manual run.
 """
 
 import os
@@ -36,6 +36,9 @@ from apps.data_import.models import ImportJob
 DATA = Path(__file__).resolve().parents[4] / "docs" / "test-data"
 
 SECTION_SLUGS = ("bonifacio", "mabini")
+#: The same two sections by ``Section.name``.  The files carry the school form
+#: ("Grade 8 - Bonifacio"); the importer resolves it to the stored section name.
+SECTION_NAMES = ("Bonifacio", "Mabini")
 ATTENDANCE_TERM_FILE = "attendance-sf2-term-{number}-{slug}.xlsm"
 GRADES_TERM_FILE = "grades-sf9-term-{number}-{slug}.xlsx"
 
@@ -87,18 +90,15 @@ class TermDatasetsTest(TestCase):
             call_command("provision_qa_accounts", stdout=mock.MagicMock())
         call_command("seed_qa_dataset", stdout=mock.MagicMock())
 
-        # The seed writes GradingPeriod, not the AcademicTerm the import form
-        # selects a term from; create the seeded calendar so an upload can be
-        # tagged with a term.  Term 2 is active.
-        cls.terms = {}
-        for name, _number, start, end in SEEDED_TERMS:
-            cls.terms[name] = AcademicTerm.objects.create(
-                name=name,
-                academic_year="2026-2027",
-                start_date=start,
-                end_date=end,
-                is_active=name == "Term 2",
+        # The seed creates the AcademicTerm rows the import form selects a term
+        # from, one per grading period; look them up rather than writing a
+        # parallel calendar.
+        cls.terms = {
+            name: AcademicTerm.objects.get(
+                name=name, academic_year="2026-2027"
             )
+            for name, _number, _start, _end in SEEDED_TERMS
+        }
 
     def setUp(self):
         self.client = APIClient()
@@ -150,7 +150,9 @@ class TermDatasetsTest(TestCase):
         monday = ATTENDANCE_WEEKS[2]
         expected_days = {monday + timedelta(days=offset) for offset in range(5)}
 
-        stored = AttendanceRecord.objects.filter(term=term)
+        # The seed tags its own three school weeks to Term 2 too, so scope to
+        # the week this file records: only the upload can put rows there.
+        stored = AttendanceRecord.objects.filter(term=term, date__in=expected_days)
         self.assertEqual(stored.count(), 2 * ATTENDANCE_ROWS_PER_SECTION)
         self.assertEqual(stored.values("student_id").distinct().count(), LEARNERS)
 
@@ -166,6 +168,15 @@ class TermDatasetsTest(TestCase):
         )
 
     def test_term_2_and_term_3_grades_store_in_their_terms(self):
+        # The seed already holds a grade per learner and subject for every term,
+        # so these files update seeded rows.  Clear the tag on the two sections
+        # the files carry, so the upload is the only writer that can put it
+        # back -- which is what the assertion then proves.
+        Grade.objects.filter(
+            grading_period__name__in=("Term 2", "Term 3"),
+            subject_assignment__section__name__in=SECTION_NAMES,
+        ).update(term=None)
+
         jobs = {}
         for number, term_name in ((2, "Term 2"), (3, "Term 3")):
             for slug in SECTION_SLUGS:
@@ -183,38 +194,40 @@ class TermDatasetsTest(TestCase):
 
         for number, term_name in ((2, "Term 2"), (3, "Term 3")):
             stored = Grade.objects.filter(
-                term=self.terms[term_name], grading_period__name=term_name
+                term=self.terms[term_name],
+                grading_period__name=term_name,
+                subject_assignment__section__name__in=SECTION_NAMES,
             )
             self.assertEqual(stored.count(), 2 * GRADE_ROWS_PER_SECTION)
             self.assertEqual(
                 stored.values("student__student_id").distinct().count(), LEARNERS
             )
 
-    def test_term_3_attendance_dates_are_inside_term_3(self):
+    def test_term_3_attendance_uploads_in_its_term(self):
         """
-        Term 3 has not opened yet, so its attendance file cannot be uploaded
-        today; the shipped workbook's dates must still fall inside Term 3 (and
-        on weekdays), which is what makes it importable once the term begins.
+        A date ahead of today is not a barrier: Term 3's attendance imports now,
+        tagged with Term 3, even though the term has not begun.
         """
-        import openpyxl
-
-        from apps.data_import import deped_forms
-
-        name = ATTENDANCE_TERM_FILE.format(number=3, slug="bonifacio")
-        workbook = openpyxl.load_workbook(
-            DATA / name, read_only=True, data_only=True
+        term = self.terms["Term 3"]
+        jobs = [
+            self._upload(
+                ATTENDANCE_TERM_FILE.format(number=3, slug=slug), "attendance", term
+            )
+            for slug in SECTION_SLUGS
+        ]
+        self.assertEqual(
+            _totals(jobs),
+            (2 * ATTENDANCE_ROWS_PER_SECTION, 0),
+            [job.error_log for job in jobs],
         )
-        try:
-            headers, rows = deped_forms.read_sf2(workbook)
-        finally:
-            workbook.close()
-
-        self.assertEqual(headers, deped_forms.ATTENDANCE_HEADERS)
-        self.assertEqual(len(rows), ATTENDANCE_ROWS_PER_SECTION)
 
         monday = ATTENDANCE_WEEKS[3]
+        stored = AttendanceRecord.objects.filter(term=term)
+        self.assertEqual(stored.count(), 2 * ATTENDANCE_ROWS_PER_SECTION)
+        self.assertEqual(stored.values("student_id").distinct().count(), LEARNERS)
+
         start, end = SEEDED_TERMS[2][2:]
-        dates = {date.fromisoformat(row["date"]) for row in rows}
+        dates = {record.date for record in stored}
         self.assertEqual(dates, {monday + timedelta(days=offset) for offset in range(5)})
         self.assertTrue(all(start <= day <= end for day in dates))
         self.assertTrue(

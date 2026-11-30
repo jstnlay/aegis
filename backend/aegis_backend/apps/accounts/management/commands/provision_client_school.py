@@ -15,9 +15,10 @@ nothing -- and it never writes a learner record.
 
 What it writes
 --------------
-* the academic year, its three grading periods, the grade levels and the eight
-  learning areas per level (reused from the QA seed: the codes are what the
-  ECR reader emits, e.g. ``FIL-7``);
+* the academic year, its three grading periods, the three global academic terms
+  the dashboards filter by, the grade levels and the eight learning areas per
+  level (reused from the QA seed: the codes are what the ECR reader emits, e.g.
+  ``FIL-7``);
 * one faculty account per client section, with the adviser the workbook
   names;
 * one section per client class, with that adviser;
@@ -43,8 +44,10 @@ from django.contrib.auth import get_user_model, password_validation
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.utils import timezone
 
 from apps.academics.models import (
+    AcademicTerm,
     AcademicYear,
     GradeLevel,
     GradingPeriod,
@@ -92,6 +95,7 @@ class Command(BaseCommand):
         with transaction.atomic():
             academic_year = self._ensure_academic_year()
             self._ensure_grading_periods(academic_year)
+            self._ensure_academic_terms(academic_year)
             grade_levels = self._ensure_grade_levels()
             subjects = self._ensure_subjects(grade_levels)
 
@@ -155,6 +159,31 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"{'CREATED' if created else 'EXISTS '} grading_period={period.name}"
             )
+
+    def _ensure_academic_terms(self, academic_year):
+        """
+        The global terms the dashboards and the import form filter by.
+
+        One term per grading period, sharing its name, so ``Term 1`` resolves in
+        a file and in the dropdown alike. Exactly one is active: the term the
+        school is currently in, or the first when today falls outside them all.
+        """
+        terms = []
+        for name, _order, start, end in GRADING_PERIODS:
+            term, created = AcademicTerm.objects.get_or_create(
+                name=name,
+                academic_year=academic_year.name,
+                defaults={"start_date": start, "end_date": end},
+            )
+            self.stdout.write(
+                f"{'CREATED' if created else 'EXISTS '} academic_term={term.name}"
+            )
+            terms.append(term)
+
+        if terms and not AcademicTerm.objects.filter(is_active=True).exists():
+            active = AcademicTerm.for_date(timezone.localdate()) or terms[0]
+            active.is_active = True
+            active.save(update_fields=["is_active", "updated_at"])
 
     def _ensure_grade_levels(self):
         grade_levels = {}
