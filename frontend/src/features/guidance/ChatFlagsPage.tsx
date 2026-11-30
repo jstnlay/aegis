@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { useSearchParams } from "react-router-dom"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -52,7 +53,12 @@ import { normalizeApiError } from "@/lib/error"
 export function ChatFlagsPage() {
   const [status, setStatus] = useState("")
   const [severity, setSeverity] = useState("")
-  const [selectedId, setSelectedId] = useState<string | undefined>()
+  // A flag notice links straight to its flag (`?flag=<id>`), so opening the
+  // notification lands on the conversation it is about.
+  const [searchParams] = useSearchParams()
+  const [selectedId, setSelectedId] = useState<string | undefined>(
+    () => searchParams.get("flag") ?? undefined
+  )
 
   const flagsQuery = useGuidanceFlags({
     status: status || undefined,

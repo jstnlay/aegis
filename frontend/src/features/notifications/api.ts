@@ -107,7 +107,21 @@ export interface NotificationFilters {
 }
 
 /**
- * True when the role's own navigation contains a **working** link to a route.
+ * Routes reachable outside the left navigation.
+ *
+ * The bell owns notifications and the account menu owns account settings, so
+ * neither sits in a role's navigation tree — but a notification may still link
+ * to them, and both are open to every authenticated role.
+ */
+const ALWAYS_OPEN_ROUTES: readonly string[] = [
+  "dashboard",
+  "notifications",
+  "account-settings",
+]
+
+/**
+ * True when the role can open a route — its navigation tree, or one of the
+ * header-owned routes above.
  *
  * Deliberately not `isRouteVisibleToRole`: that helper reports membership in
  * the navigation tree, and the tree also holds `planned` placeholder entries
@@ -117,48 +131,144 @@ export interface NotificationFilters {
  * not a destination.
  */
 function roleCanOpenRoute(role: Role, route: string): boolean {
+  if (ALWAYS_OPEN_ROUTES.includes(route)) return true
   return getNavItemsForRole(role).some(
     (item) => item.route === route && item.status === "available"
+  )
+}
+
+/** The `/app/<route>` href for a route the role can open, or `null`. */
+function routeForRole(role: Role, route: string): string | null {
+  return roleCanOpenRoute(role, route) ? `/app/${route}` : null
+}
+
+/**
+ * Backend link families, and the screen each role opens them on.
+ *
+ * A producer addresses a notification by the record it is about — the grade it
+ * finalized, the alert it raised, the assessment it deployed — and writes that
+ * as an **API path**, not a SPA route (`apps/academics/views.py`,
+ * `apps/assessments/utils.py`, `apps/guidance/views.py`, `ai_engine/`). The
+ * same path reaches several roles: a posted grade goes to the student and the
+ * parents, and the two open it on different screens. The table is
+ * `path prefix -> role -> navigation route`; a role that is absent has no
+ * screen for that record and is offered no link.
+ */
+const BACKEND_LINKS: ReadonlyArray<
+  readonly [string, Partial<Record<Role, string>>]
+> = [
+  [
+    "/guidance/risk-alerts",
+    { guidance: "risk-alerts", parent: "parent/support" },
+  ],
+  [
+    "/guidance/behavioral-notes",
+    { guidance: "students", parent: "parent/support" },
+  ],
+  [
+    "/guidance/consultations",
+    { guidance: "consultations", parent: "parent/support" },
+  ],
+  ["/guidance/interventions", { guidance: "interventions" }],
+  [
+    "/assessments/assessment-results",
+    {
+      guidance: "assessments",
+      faculty: "faculty/assessments",
+      student: "student/assessments",
+      parent: "parent/assessments",
+    },
+  ],
+  [
+    "/assessments",
+    {
+      guidance: "assessments",
+      faculty: "faculty/assessments",
+      student: "student/assessments",
+      parent: "parent/assessments",
+    },
+  ],
+  [
+    "/academics/grades",
+    {
+      student: "academics",
+      faculty: "academics",
+      parent: "parent/academics",
+      admin: "admin/grades",
+    },
+  ],
+  [
+    "/academics/enrollments",
+    {
+      student: "academics",
+      faculty: "academics",
+      parent: "parent/academics",
+      admin: "admin/academics",
+    },
+  ],
+  ["/academics/sections", { student: "academics", faculty: "academics", admin: "admin/academics" }],
+  [
+    "/academics",
+    {
+      student: "academics",
+      faculty: "academics",
+      parent: "parent/academics",
+      admin: "admin/academics",
+    },
+  ],
+  [
+    "/attendance",
+    {
+      student: "attendance",
+      faculty: "attendance",
+      parent: "parent/academics",
+      admin: "admin/attendance",
+    },
+  ],
+  ["/announcements", { student: "student/announcements", parent: "parent/announcements" }],
+]
+
+/**
+ * The longest navigation route that contains a path already written as a SPA
+ * route, so `/app/guidance/flags` resolves and `/app/students/<id>` lands on
+ * the student list rather than a 404.
+ */
+function longestAllowedRoute(role: Role, inner: string): string | null {
+  const candidates = [
+    ...getNavItemsForRole(role)
+      .filter((item) => item.status === "available")
+      .map((item) => item.route),
+    ...ALWAYS_OPEN_ROUTES,
+  ]
+  return (
+    candidates
+      .filter((route) => inner === route || inner.startsWith(`${route}/`))
+      .sort((a, b) => b.length - a.length)[0] ?? null
   )
 }
 
 /**
  * Maps a notification's `link` onto a frontend route.
  *
- * `Notification.link` is a plain `CharField(max_length=500)` and every producer
- * fills it with a **backend API path**, not a SPA route — e.g.
- * `/guidance/risk-alerts`, `/academics/grades/{id}`,
- * `/attendance/summary?student={id}` (see `apps/assessments/utils.py`,
- * `apps/guidance/views.py`, `apps/attendance/views.py`,
- * `ai_engine/risk_service.py`). Handing one of those to the router would
- * navigate away from the SPA, so each shape is mapped to the screen a user can
- * actually reach.
+ * Two producer styles exist and both resolve:
  *
- * Returns `null` when there is no equivalent screen, or when the mapped screen
- * is not a working link in the caller's navigation. The caller then renders
- * the notification without a link rather than offering a dead or forbidden
- * one — a parent must not be pointed at the counselor-only risk-alerts screen
- * just because the backend addressed a notification that way.
+ * - a **SPA route**, e.g. `/app/guidance/flags` (the chatbot flag notices and
+ *   most newer producers write these), validated against the caller's own
+ *   navigation;
+ * - a **backend API path**, e.g. `/guidance/risk-alerts`,
+ *   `/academics/grades/{id}`, `/attendance/summary?student={id}`, mapped
+ *   through `BACKEND_LINKS` to the screen that role opens it on.
  *
- * The route is also required to be a relative path beginning with a single
- * slash. `link` is free text on the model, so an absolute or protocol-relative
- * value is refused rather than rendered as an anchor.
+ * The query string is preserved so a page can act on it. Returns `null` when
+ * there is no screen for the record, or the mapped screen is not one the
+ * caller's role can open — the notification then renders without a link rather
+ * than offering a dead or forbidden one. A parent must not be pointed at the
+ * counselor-only risk-alerts screen, but the same alert does have a parent
+ * screen, and that is the link they get.
+ *
+ * `link` is free text on the model, so an absolute or protocol-relative value
+ * is refused rather than rendered as an anchor.
  */
-const LINK_ROUTE_PREFIXES: ReadonlyArray<readonly [string, string]> = [
-  ["/guidance/risk-alerts", "risk-alerts"],
-  ["/guidance/behavioral-notes", "students"],
-  ["/guidance/consultations", "consultations"],
-  ["/guidance/interventions", "interventions"],
-  ["/guidance/reports", "students"],
-  ["/assessments/assessment-results", "assessments"],
-  ["/assessments", "assessments"],
-  ["/academics/grades", "academics"],
-  ["/academics/enrollments", "academics"],
-  ["/academics/sections", "academics"],
-  ["/academics", "academics"],
-  ["/attendance", "attendance"],
-]
-
 export function resolveNotificationHref(
   link: string | null | undefined,
   role: Role
@@ -170,15 +280,25 @@ export function resolveNotificationHref(
   // "//host" and "/\evil" are protocol-relative / backslash-smuggled forms.
   if (trimmed.startsWith("//") || trimmed.startsWith("/\\")) return null
 
-  // Compare on the path only: producers append a query string
-  // (`/attendance/summary?student=...`), and React Router ignores it anyway.
-  const path = trimmed.split("?")[0] ?? trimmed
+  const queryIndex = trimmed.indexOf("?")
+  const path = (
+    queryIndex === -1 ? trimmed : trimmed.slice(0, queryIndex)
+  ).replace(/\/+$/, "")
+  const search = queryIndex === -1 ? "" : trimmed.slice(queryIndex)
 
-  for (const [prefix, route] of LINK_ROUTE_PREFIXES) {
+  // A link already written as a frontend route.
+  if (path === "/app") return routeForRole(role, "dashboard")
+  if (path.startsWith("/app/")) {
+    const route = longestAllowedRoute(role, path.slice("/app/".length))
+    return route ? `/app/${route}${search}` : null
+  }
+
+  // A backend API path from a producer.
+  for (const [prefix, routesByRole] of BACKEND_LINKS) {
     if (path !== prefix && !path.startsWith(`${prefix}/`)) continue
-    // Guard the destination, not just the source: the notification may address
-    // a screen this role cannot open.
-    return roleCanOpenRoute(role, route) ? `/app/${route}` : null
+    const route = routesByRole[role]
+    const href = route ? routeForRole(role, route) : null
+    return href ? `${href}${search}` : null
   }
 
   return null

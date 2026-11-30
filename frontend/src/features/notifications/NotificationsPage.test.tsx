@@ -113,24 +113,71 @@ describe("resolveNotificationHref", () => {
     )
   })
 
-  it("matches on the path and ignores the query string", () => {
+  it("keeps the query string so the target page can act on it", () => {
     // `apps/attendance/views.py` produces this exact shape.
     expect(
       resolveNotificationHref("/attendance/summary?student=sp-1", "student")
-    ).toBe("/app/attendance")
+    ).toBe("/app/attendance?student=sp-1")
   })
 
-  it("returns null when the target is not reachable by the caller's role", () => {
-    // A parent must not be pointed at the counselor-only risk-alerts screen
-    // just because the backend addressed the notification that way.
+  it("resolves a link already written as a frontend route", () => {
+    // The chatbot flag notices write `/app/...` directly.
     expect(
-      resolveNotificationHref("/guidance/risk-alerts", "parent")
+      resolveNotificationHref("/app/guidance/flags?flag=f-1", "guidance")
+    ).toBe("/app/guidance/flags?flag=f-1")
+    expect(resolveNotificationHref("/app/faculty/flags", "faculty")).toBe(
+      "/app/faculty/flags"
+    )
+    expect(resolveNotificationHref("/app/admin/chatbot", "admin")).toBe(
+      "/app/admin/chatbot"
+    )
+    // The counselor-only inbox is not offered to a role that cannot open it.
+    expect(resolveNotificationHref("/app/guidance/flags", "faculty")).toBeNull()
+  })
+
+  it("maps the same link to the screen each role opens it on", () => {
+    // A posted grade reaches the student, the parents and the faculty.
+    expect(resolveNotificationHref("/academics/grades/g-1", "student")).toBe(
+      "/app/academics"
+    )
+    expect(resolveNotificationHref("/academics/grades/g-1", "parent")).toBe(
+      "/app/parent/academics"
+    )
+    expect(resolveNotificationHref("/academics/grades/g-1", "admin")).toBe(
+      "/app/admin/grades"
+    )
+    // An attendance alert reaches the parents, who read attendance on their
+    // own academic record.
+    expect(
+      resolveNotificationHref("/attendance/summary?student=sp-1", "parent")
+    ).toBe("/app/parent/academics?student=sp-1")
+    // A deployed assessment reaches the student and their parents.
+    expect(resolveNotificationHref("/assessments/a-1", "student")).toBe(
+      "/app/student/assessments"
+    )
+    expect(resolveNotificationHref("/assessments/a-1", "parent")).toBe(
+      "/app/parent/assessments"
+    )
+    // A risk alert reaches guidance and the linked parents.
+    expect(resolveNotificationHref("/guidance/risk-alerts", "parent")).toBe(
+      "/app/parent/support"
+    )
+  })
+
+  it("returns null when the caller's role has no screen for the record", () => {
+    // The counselor-only risk-alerts and intervention screens are not offered
+    // to a parent, and a student has no consultation or intervention surface.
+    expect(
+      resolveNotificationHref("/guidance/interventions/i-1", "parent")
     ).toBeNull()
     expect(
-      resolveNotificationHref("/guidance/consultations", "student")
+      resolveNotificationHref("/guidance/interventions/i-1", "student")
     ).toBeNull()
-    expect(resolveNotificationHref("/assessments", "student")).toBeNull()
-    expect(resolveNotificationHref("/academics/grades", "parent")).toBeNull()
+    expect(
+      resolveNotificationHref("/guidance/consultations/c-1", "student")
+    ).toBeNull()
+    // Guidance has no grade screen.
+    expect(resolveNotificationHref("/academics/grades", "guidance")).toBeNull()
   })
 
   it("returns null for a null, empty or unmapped link", () => {
@@ -429,9 +476,9 @@ describe("NotificationsPage", () => {
           }),
           makeNotification({
             id: "n-blocked",
-            title: "Risk alert generated",
-            notification_type: "RISK_ALERT_GENERATED",
-            link: "/guidance/risk-alerts",
+            title: "Intervention update",
+            notification_type: "INTERVENTION_UPDATE",
+            link: "/guidance/interventions/i-1",
           }),
         ],
       }

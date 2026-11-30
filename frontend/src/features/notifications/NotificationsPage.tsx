@@ -90,7 +90,17 @@ function NotificationRow({
   return (
     <TableRow data-read={notification.is_read}>
       <TableCell className="align-top">
-        <NotificationSummary notification={notification} />
+        {href ? (
+          <Link
+            to={href}
+            className="block rounded-sm hover:underline focus-visible:underline"
+            aria-label={`Go to the page for ${notification.title}`}
+          >
+            <NotificationSummary notification={notification} />
+          </Link>
+        ) : (
+          <NotificationSummary notification={notification} />
+        )}
       </TableCell>
       <TableCell className="align-top">
         {notification.is_read ? (

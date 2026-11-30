@@ -162,6 +162,7 @@ def _notify(flag: Flag, recipients, *, role: str) -> int:
             "Open the flag inbox to review it."
         )
         link = "/app/admin/chatbot"
+        link = f"/app/guidance/flags?flag={flag.id}"
     else:
         title = "Chat support flag"
         who = flag.student.user.get_full_name() if flag.student else "a user"
