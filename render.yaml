@@ -376,6 +376,17 @@ services:
       - key: STRAPI_API_TOKEN
         sync: false
 
+      # The administrator cms/src/index.ts -> ensureAdminUser provisions on
+      # every boot. Strapi's own "forgot password" mail cannot leave the
+      # container on the free plan (the SMTP ports are blocked), so this pair
+      # is the only way back in after a forgotten password. Unset: nothing is
+      # created or reset. STRAPI_ADMIN_PASSWORD must satisfy Strapi's rule:
+      # at least 8 characters with one number and one uppercase letter.
+      - key: STRAPI_ADMIN_EMAIL
+        sync: false
+      - key: STRAPI_ADMIN_PASSWORD
+        sync: false
+
       # Supabase Storage (S3-compatible) for uploads. Optional by design:
       # cms/config/plugins.ts only switches the upload provider to aws-s3
       # when ENDPOINT, BUCKET, ACCESS_KEY and SECRET_KEY are all set,

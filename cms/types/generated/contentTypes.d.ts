@@ -463,6 +463,7 @@ export interface ApiAnnouncementAnnouncement
       Schema.Attribute.Required &
       Schema.Attribute.DefaultTo<'news'>;
     content: Schema.Attribute.RichText & Schema.Attribute.Required;
+    cover_image: Schema.Attribute.Media<'images'>;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

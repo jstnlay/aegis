@@ -33,6 +33,8 @@ The SMTP set (`EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWOR
 | Variable | Service | Status | Value / meaning |
 | --- | --- | --- | --- |
 | `healthCheckPath` | CMS (`render.yaml`) | **new** | `/health/`. Render and uptime monitors get `200 {"status":"ok"}` from a middleware registered before anything touches the database. |
+| `STRAPI_ADMIN_EMAIL` | CMS | **new** | Address of the CMS administrator. Paired with the password below, the bootstrap leaves that account at that password on every boot — the way back in when the reset email cannot be sent (see §2b). Unset: no account is created or reset. |
+| `STRAPI_ADMIN_PASSWORD` | CMS | **new** | That administrator's password. Strapi's rule: at least 8 characters with one number and one uppercase letter. Unset: nothing is provisioned. |
 | `HOST` | CMS | unchanged | `0.0.0.0` (required on Render). |
 
 ### 1b. Vercel — Frontend
@@ -71,7 +73,9 @@ After that, every further account is issued from inside the app:
   staff code also carries the school's own number for that person (the student's
   LRN, or an employee ID), so the person never types it. Give the code to that
   person only: it admits exactly one account. See usage and revoke it here too.
-- **Admin → Terms**: create a term; the first term is active automatically.
+- **Admin → Terms**: create a term; the first term is active automatically. (The
+  deploy migration `0006_seed_default_academic_terms` already creates **Term 1**,
+  **Term 2** and **Term 3**, so a deployment needs no step here.)
 - **Admin → Users**: provision an account directly (it gets a set-password link by email).
 
 The person then opens the frontend **Sign in** page → **Activate your account**
@@ -96,6 +100,33 @@ Codes → Bulk onboarding** does that for the whole cohort:
 
 Both honour the **Term** selector: pick one term, or "All terms" for everyone
 still waiting.
+
+### 2b. Locked out of the CMS administrator account
+
+Strapi sends its "forgot password" link by email, over SMTP — and Render's free
+plan blocks the SMTP ports (§1c), so that mail never leaves the container. Two
+ways back in.
+
+**Preferred: provision it from the environment.** Set `STRAPI_ADMIN_EMAIL` and
+`STRAPI_ADMIN_PASSWORD` on the `aegis-cms` service (§4b) and redeploy. The
+bootstrap then leaves that account at that password on every boot, so the same
+pair recovers it again next time. The password needs 8+ characters with a number
+and an uppercase letter. Once signed in, change it under **Profile** if you want
+one only you know — but the next deploy resets it to the env value, so put the
+password you intend to keep in the env var.
+
+**Without a deploy: set the password in the database.** Open the Supabase project
+→ **SQL Editor**, and run this with the address and password you want:
+
+```sql
+create extension if not exists pgcrypto;
+
+update admin_users
+set password = extensions.crypt('<new password>', extensions.gen_salt('bf', 10))
+where email = '<admin email>';
+```
+
+That writes the same bcrypt hash Strapi checks at sign-in.
 
 ---
 
@@ -130,15 +161,23 @@ warm on its own; a second always-on ticker would push a free workspace past its
 5. Save. Render redeploys on the environment change; the build runs
    `pip install && python manage.py migrate && provision_qa_accounts`, so the
    new `AcademicTerm`, `RoleAccessCode`, `ActivationOTP` and term columns are
-   created automatically.
+   created automatically. The `academics` migration `0006_seed_default_academic_terms`
+   also creates **Term 1**, **Term 2** and **Term 3** (the current one active),
+   so the header term selector has the three terms to offer with no admin step.
 
 ### 4b. Render — CMS (`aegis-cms`)
 
 1. **Dashboard → aegis-cms → Settings → Health Check Path** → `/health/`
    (or apply the updated `render.yaml`).
-2. Add the uptime monitor from §3 if you want the CMS kept warm.
-3. Redeploy (Settings → Manual Deploy → Deploy latest commit) so the new
-   `global::health` middleware is running.
+2. **Dashboard → aegis-cms → Environment**: add `STRAPI_ADMIN_EMAIL` (the
+   administrator's address) and `STRAPI_ADMIN_PASSWORD` (8+ characters with a
+   number and an uppercase letter). This is the way back in if the password is
+   ever lost (§2b); leave them unset and the bootstrap changes nothing.
+3. Add the uptime monitor from §3 if you want the CMS kept warm.
+4. Redeploy (Settings → Manual Deploy → Deploy latest commit). The new
+   `global::health` middleware runs, and the boot log shows either
+   `Reset the password of administrator <address>` or
+   `Created the first administrator <address>`.
 
 ### 4c. Vercel — Frontend
 
@@ -154,9 +193,11 @@ warm on its own; a second always-on ticker would push a free workspace past its
 
 1. `GET https://aegis-0pav.onrender.com/api/v1/health/` → `200`.
 2. `GET https://aegis-cms.onrender.com/health` → `200 {"status":"ok"}`.
-3. Sign in as an administrator → **Terms** shows a term → **Access Codes** lets
-   you issue one.
-4. Issue a code, open `/activate`, activate a test account, confirm the welcome
+3. `https://aegis-cms.onrender.com/admin` → sign in with the
+   `STRAPI_ADMIN_EMAIL` / `STRAPI_ADMIN_PASSWORD` pair.
+4. Sign in as an administrator → **Terms** lists **Term 1**, **Term 2** and
+   **Term 3** with the current one active → **Access Codes** lets you issue one.
+5. Issue a code, open `/activate`, activate a test account, confirm the welcome
    email arrived and that sign-in lands in the code's role module.
 
 ---

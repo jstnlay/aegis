@@ -195,6 +195,48 @@ async function ensureWebhook(strapi: any) {
   strapi.log.info(`[aegis] Created webhook "${AEGIS_WEBHOOK_NAME}" -> ${url}`);
 }
 
+/**
+ * Provision the CMS administrator from the service environment.
+ *
+ * Strapi's "forgot password" link is sent over SMTP, and Render's free plan
+ * blocks the SMTP ports (docs/backend/ENV_VARS_AND_REDEPLOY.md §1c), so a
+ * locked-out administrator has no way back in by email. With
+ * STRAPI_ADMIN_EMAIL and STRAPI_ADMIN_PASSWORD set on the service, every boot
+ * leaves that account at that password — the same admin-provisioned rule the
+ * Django side applies to its QA accounts. Unset either one and nothing
+ * happens, so local `npm run develop` is untouched.
+ */
+async function ensureAdminUser(strapi: any) {
+  const email = process.env.STRAPI_ADMIN_EMAIL || '';
+  const password = process.env.STRAPI_ADMIN_PASSWORD || '';
+  if (!email || !password) return;
+
+  const admins = strapi.service('admin::user');
+  const existing = await strapi.db.query('admin::user').findOne({ where: { email } });
+  if (existing) {
+    await admins.resetPasswordByEmail(email, password);
+    strapi.log.info(
+      `[aegis] Reset the password of administrator ${email} from the service env vars.`
+    );
+    return;
+  }
+
+  const others = await strapi.db.query('admin::user').count();
+  if (others > 0) {
+    strapi.log.warn(
+      `[aegis] No admin account for STRAPI_ADMIN_EMAIL=${email} and this database already has ${others}. Point the env var at an existing account's address to reset its password.`
+    );
+    return;
+  }
+  await admins.createFirstAdmin({
+    email,
+    firstname: 'AEGIS',
+    lastname: 'Administrator',
+    password,
+  });
+  strapi.log.info(`[aegis] Created the first administrator ${email} from the service env vars.`);
+}
+
 export default {
   register(/* { strapi }: { strapi: Core.Strapi } */) {},
 
@@ -213,6 +255,11 @@ export default {
       await ensureWebhook(strapi);
     } catch (err) {
       strapi.log.error('[aegis] Failed to ensure webhook registration:', err);
+    }
+    try {
+      await ensureAdminUser(strapi);
+    } catch (err) {
+      strapi.log.error('[aegis] Failed to ensure the administrator account:', err);
     }
   },
 };
