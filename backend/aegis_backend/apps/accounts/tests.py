@@ -2846,10 +2846,10 @@ class ParentInvitationTest(TestCase):
         invitation_mails = [
             message
             for message in mail.outbox
-            if "/accept-invitation?token=" in message.body
+            if "/parent/accept-invite?token=" in message.body
         ]
         self.assertEqual(len(invitation_mails), 1)
-        self.assertIn("/accept-invitation?token=", invitation_mails[0].body)
+        self.assertIn("/parent/accept-invite?token=", invitation_mails[0].body)
 
     def test_accepting_creates_the_account_and_the_child_link(self):
         from django.core import mail
@@ -2881,10 +2881,10 @@ class ParentInvitationTest(TestCase):
         invitation_mail = next(
             message
             for message in mail.outbox
-            if "/accept-invitation?token=" in message.body
+            if "/parent/accept-invite?token=" in message.body
         )
         raw_token = (
-            invitation_mail.body.split("/accept-invitation?token=")[1].split()[0]
+            invitation_mail.body.split("/parent/accept-invite?token=")[1].split()[0]
         )
 
         response = self.client.post(
@@ -2933,10 +2933,10 @@ class ParentInvitationTest(TestCase):
         invitation_mail = next(
             message
             for message in mail.outbox
-            if "/accept-invitation?token=" in message.body
+            if "/parent/accept-invite?token=" in message.body
         )
         raw_token = (
-            invitation_mail.body.split("/accept-invitation?token=")[1].split()[0]
+            invitation_mail.body.split("/parent/accept-invite?token=")[1].split()[0]
         )
         payload = {
             "token": raw_token,

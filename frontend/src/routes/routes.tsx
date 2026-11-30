@@ -2,6 +2,7 @@ import { lazy, Suspense, type ComponentType, type ReactElement } from "react"
 import { Navigate, type RouteObject } from "react-router-dom"
 
 import { AppShell } from "@/components/layout/AppShell"
+import { TermFilterProvider } from "@/features/terms/TermFilter"
 import { LoadingScreen } from "@/components/layout/LoadingScreen"
 import { ProtectedRoute } from "@/features/auth/ProtectedRoute"
 import { RequireRole } from "@/features/auth/RequireRole"
@@ -93,6 +94,10 @@ const SetPasswordPage = lazyPage(
 const AcceptInvitationPage = lazyPage(
   () => import("@/routes/pages/AcceptInvitationPage"),
   "AcceptInvitationPage"
+)
+const ActivateAccountPage = lazyPage(
+  () => import("@/routes/pages/ActivateAccountPage"),
+  "ActivateAccountPage"
 )
 
 const AcademicsPage = lazyPage(
@@ -231,6 +236,14 @@ const AdminUsersPage = lazyPage(
   () => import("@/features/admin/AdminUsersPage"),
   "AdminUsersPage"
 )
+const AdminTermsPage = lazyPage(
+  () => import("@/features/admin/AdminTermsPage"),
+  "AdminTermsPage"
+)
+const AdminAccessCodesPage = lazyPage(
+  () => import("@/features/admin/AdminAccessCodesPage"),
+  "AdminAccessCodesPage"
+)
 const AdminSettingsPage = lazyPage(
   () => import("@/features/admin/AdminSettingsPage"),
   "AdminSettingsPage"
@@ -272,6 +285,11 @@ export const appRoutes: RouteObject[] = [
   // Parent invitation. The school issued the link, so the account and the
   // child it opens are both decided by the invitation.
   { path: "/accept-invitation", element: publicRoute(AcceptInvitationPage) },
+  // The path the invitation email names. Same page as the legacy alias above.
+  { path: "/parent/accept-invite", element: publicRoute(AcceptInvitationPage) },
+  // Closed registration: a school-issued access code is the only self-service
+  // way in. There is no public "sign up" form anywhere in the app.
+  { path: "/activate", element: publicRoute(ActivateAccountPage) },
   {
     // Pathless auth boundary: matches only through its children (`/app…`),
     // so `/` renders the public landing page and never bounces to /login.
@@ -279,7 +297,11 @@ export const appRoutes: RouteObject[] = [
     children: [
       {
         path: "app",
-        element: <AppShell />,
+        element: (
+          <TermFilterProvider>
+            <AppShell />
+          </TermFilterProvider>
+        ),
         children: [
           { index: true, element: <Navigate to="dashboard" replace /> },
           {
@@ -609,6 +631,22 @@ export const appRoutes: RouteObject[] = [
             element: (
               <RequireRole allowedRoles={["admin"]}>
                 <AdminUsersPage />
+              </RequireRole>
+            ),
+          },
+          {
+            path: "admin/terms",
+            element: (
+              <RequireRole allowedRoles={["admin"]}>
+                <AdminTermsPage />
+              </RequireRole>
+            ),
+          },
+          {
+            path: "admin/access-codes",
+            element: (
+              <RequireRole allowedRoles={["admin"]}>
+                <AdminAccessCodesPage />
               </RequireRole>
             ),
           },

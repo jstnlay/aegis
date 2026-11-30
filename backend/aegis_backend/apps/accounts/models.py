@@ -43,6 +43,13 @@ class User(AbstractUser):
             "password change (provisioned temporary credentials)."
         ),
     )
+    is_verified = models.BooleanField(
+        default=True,
+        help_text=(
+            "False for an administrator-provisioned account until the person "
+            "redeems the set-password link or completes access-code activation."
+        ),
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -77,6 +84,16 @@ class StudentProfile(TimestampedModel):
     guardian_contact = models.CharField(max_length=255, blank=True, null=True)
     enrollment_date = models.DateField()
     is_active = models.BooleanField(default=True)
+    #: The term this student's current record is tagged with. A student keeps
+    #: one profile across terms; imports upsert by student number and set this
+    #: to the selected term.
+    term = models.ForeignKey(
+        "academics.AcademicTerm",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="students",
+    )
 
     class Meta:
         verbose_name = "student profile"
@@ -368,26 +385,175 @@ class RegistrationRequest(TimestampedModel):
         return self.status in (self.Status.VERIFIED, self.Status.APPROVED)
 
 
+class RoleAccessCode(TimestampedModel):
+    """
+    A school-issued code that lets one person create one account.
+
+    This is the closed alternative to public registration. The code carries
+    the role and module the account will receive, so the applicant never
+    chooses either; they only prove control of the email address and finish
+    the account. A code is single-use by default and can be revoked by an
+    administrator at any time.
+
+    ``assigned_module`` is the landing module the account is routed to. It is
+    kept separate from ``assigned_role`` because a school may run more than
+    one module for the same role (for example a faculty account scoped to
+    grades only); when blank, the role's default module is used.
+    """
+
+    class Module(models.TextChoices):
+        STUDENT = "student", "Student"
+        PARENT = "parent", "Parent"
+        FACULTY = "faculty", "Faculty"
+        GUIDANCE = "guidance", "Guidance"
+        ADMIN = "admin", "Administration"
+
+    code = models.CharField(max_length=64, unique=True)
+    assigned_role = models.CharField(max_length=20, choices=User.Role.choices)
+    assigned_module = models.CharField(
+        max_length=32, choices=Module.choices, blank=True, default=""
+    )
+    max_uses = models.PositiveIntegerField(default=1)
+    used_count = models.PositiveIntegerField(default=0)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "role access code"
+        verbose_name_plural = "role access codes"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.code} ({self.get_assigned_role_display()})"
+
+    @property
+    def is_expired(self):
+        return self.expires_at is not None and self.expires_at <= timezone.now()
+
+    @property
+    def uses_left(self):
+        return max(self.max_uses - self.used_count, 0)
+
+    @property
+    def is_usable(self):
+        return self.is_active and not self.is_expired and self.uses_left > 0
+
+    def save(self, *args, **kwargs):
+        # A module is the role's default when the issuer does not name one.
+        if not self.assigned_module:
+            self.assigned_module = self.assigned_role
+        super().save(*args, **kwargs)
+
+
+class ActivationOTP(TimestampedModel):
+    """
+    A one-time code proving the applicant owns the address.
+
+    The six-digit code is never stored. What is stored is a salted hash, so a
+    database leak does not let someone finish an activation. It expires after
+    ten minutes and accepts at most five wrong attempts, after which the row
+    is closed and the applicant must request a new one.
+    """
+
+    MAX_ATTEMPTS = 5
+    LIFETIME_MINUTES = 10
+
+    email = models.EmailField(db_index=True)
+    full_name = models.CharField(max_length=150, blank=True)
+    institutional_id = models.CharField(max_length=32, blank=True)
+    access_code = models.ForeignKey(
+        RoleAccessCode,
+        on_delete=models.PROTECT,
+        related_name="activation_otps",
+    )
+    otp_hash = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "activation OTP"
+        verbose_name_plural = "activation OTPs"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["email", "used_at"], name="otp_email_used_idx"),
+        ]
+
+    def __str__(self):
+        return f"Activation code for {self.email}"
+
+    @property
+    def is_expired(self):
+        return self.expires_at <= timezone.now()
+
+    @property
+    def is_used(self):
+        return self.used_at is not None
+
+    @property
+    def is_locked(self):
+        return self.attempts >= self.MAX_ATTEMPTS
+
+    @property
+    def is_valid(self):
+        return not (self.is_used or self.is_expired or self.is_locked)
+
+
+class AllowedUserRoster(TimestampedModel):
+    """
+    The optional master list a code activation can be checked against.
+
+    A role access code proves the school issued an invitation; the roster is
+    the second fact that the person named in it is on the school's list. It
+    is optional because a deployment may issue codes directly, and it is
+    matched on institutional id, not email, because the school knows its own
+    student/employee number.
+    """
+
+    institutional_id = models.CharField(max_length=32, unique=True)
+    full_name = models.CharField(max_length=150)
+    assigned_role = models.CharField(max_length=20, choices=User.Role.choices)
+    is_claimed = models.BooleanField(default=False)
+    claimed_by = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="roster_claims",
+    )
+    claimed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "allowed user roster entry"
+        verbose_name_plural = "allowed user roster"
+        ordering = ["full_name"]
+
+    def __str__(self):
+        state = "claimed" if self.is_claimed else "available"
+        return f"{self.full_name} ({self.institutional_id}, {state})"
+
+
 class ParentInvitation(TimestampedModel):
     """
     A parent's invitation to have an account.
 
     A parent's account reveals a child's grades, attendance, guidance records
     and behavioural notes, so it is not something a stranger may ask for
-    and have. The invitation is the school-side fact: a student may
-    nominate a parent, but an administrator approves the nomination and
-    issues the invitation, and only then does the parent get a link.
+    and have. The student (or an administrator) issues the invitation, and
+    only the address it names can accept it.
 
-    The token is issued at approval, not at nomination, so the link that
-    reaches the parent's inbox is the one the school approved.
+    The token is stored only as a SHA-256 hash. ``invite_token`` therefore
+    holds the hash, never the raw link value; the raw value exists only in the
+    email.
     """
 
     class Status(models.TextChoices):
-        PENDING = "pending", "Waiting for approval"
+        PENDING = "pending", "Pending"
         APPROVED = "approved", "Approved, invitation sent"
         ACCEPTED = "accepted", "Accepted"
         REJECTED = "rejected", "Rejected"
         EXPIRED = "expired", "Expired"
+        REVOKED = "revoked", "Revoked"
 
     email = models.EmailField()
     full_name = models.CharField(max_length=150)
@@ -413,7 +579,24 @@ class ParentInvitation(TimestampedModel):
         max_length=16, choices=Status.choices, default=Status.PENDING
     )
     token_hash = models.CharField(max_length=64, null=True, blank=True, unique=True)
+    #: Same value as ``token_hash``, exposed under the name the invitation
+    #: contract uses. It is a hash, never the raw token.
+    invite_token = models.CharField(max_length=64, null=True, blank=True, unique=True)
+    parent_user = models.ForeignKey(
+        User,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="accepted_parent_invitations",
+        help_text="The account created or linked when the invitation was accepted.",
+    )
+    access_scope = models.CharField(
+        max_length=20,
+        default="view_only",
+        help_text="What the parent may do after acceptance. Only view-only is issued.",
+    )
     expires_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
     approved_by = models.ForeignKey(
         "accounts.User",
         null=True,

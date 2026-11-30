@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { Link, useSearchParams } from "react-router-dom"
-import { CheckCircle2, Loader2, MailCheck } from "lucide-react"
+import { CheckCircle2, Loader2, MailCheck, UserRoundCheck } from "lucide-react"
 import { useForm } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { z } from "zod"
@@ -50,6 +50,9 @@ export function AcceptInvitationPage() {
   const token = searchParams.get("token") ?? ""
   const [serverError, setServerError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  // True when the invited address already has an account. The same link then
+  // links the child to that account, but the parent must sign in first.
+  const [needsSignIn, setNeedsSignIn] = useState(false)
 
   const form = useForm<AcceptFormValues>({
     resolver: zodResolver(acceptSchema),
@@ -71,6 +74,10 @@ export function AcceptInvitationPage() {
     } catch (error) {
       const normalized = normalizeApiError(error)
       if (normalized.isCancelled) return
+      if (normalized.status === 409) {
+        setNeedsSignIn(true)
+        return
+      }
       setServerError(normalized.message)
     }
   }
@@ -92,6 +99,34 @@ export function AcceptInvitationPage() {
             <CardDescription>
               Sign in with the email address the invitation was sent to and the
               password you just chose.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild className="w-full">
+              <Link to="/login">Sign in</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      </div>
+    )
+  }
+
+  if (needsSignIn) {
+    // The address is already registered. Signing in and reopening this same
+    // link links the child to that account; no second account is created.
+    return (
+      <div className="flex min-h-svh items-center justify-center bg-background px-4 py-10">
+        <Card className="w-full max-w-md">
+          <CardHeader className="gap-2 text-center">
+            <div className="mx-auto flex size-12 items-center justify-center rounded-md bg-primary text-primary-foreground">
+              <UserRoundCheck className="size-6" aria-hidden="true" />
+            </div>
+            <h1 className="text-xl font-bold text-foreground">
+              You already have an account
+            </h1>
+            <CardDescription>
+              This email address is already registered. Sign in with it, then
+              open this same invitation link again to connect your child.
             </CardDescription>
           </CardHeader>
           <CardContent>

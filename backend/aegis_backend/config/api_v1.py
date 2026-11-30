@@ -6,6 +6,16 @@ All versioned endpoints are routed through here.
 
 from django.urls import path, include
 
+from apps.accounts.views import (
+    AllowedUserRosterDetailView,
+    AllowedUserRosterListCreateView,
+    ParentAcceptInviteView,
+    RoleAccessCodeDetailView,
+    RoleAccessCodeListCreateView,
+    RoleAccessCodeRevokeView,
+    StudentInviteParentView,
+    UserCreateView,
+)
 from core.health import health, ready
 
 urlpatterns = [
@@ -15,6 +25,47 @@ urlpatterns = [
     path("ready/", ready, name="ready"),
     path("auth/", include("apps.accounts.urls.auth")),
     path("accounts/", include("apps.accounts.urls.accounts")),
+    # Administrator provisioning and the closed-registration controls.
+    # `admin/users/` is the stable path the deployment guide names; it is the
+    # same administrator-only create view as accounts/users/create/.
+    path("admin/users/", UserCreateView.as_view(), name="admin-user-create"),
+    path(
+        "admin/role-access-codes/",
+        RoleAccessCodeListCreateView.as_view(),
+        name="admin-role-access-code-list",
+    ),
+    path(
+        "admin/role-access-codes/<uuid:pk>/",
+        RoleAccessCodeDetailView.as_view(),
+        name="admin-role-access-code-detail",
+    ),
+    path(
+        "admin/role-access-codes/<uuid:pk>/revoke/",
+        RoleAccessCodeRevokeView.as_view(),
+        name="admin-role-access-code-revoke",
+    ),
+    path(
+        "admin/allowed-users/",
+        AllowedUserRosterListCreateView.as_view(),
+        name="admin-allowed-user-list",
+    ),
+    path(
+        "admin/allowed-users/<uuid:pk>/",
+        AllowedUserRosterDetailView.as_view(),
+        name="admin-allowed-user-detail",
+    ),
+    # Parent invitations: the student issues one directly; the parent accepts
+    # at the path the email names.
+    path(
+        "student/invite-parent/",
+        StudentInviteParentView.as_view(),
+        name="student-invite-parent",
+    ),
+    path(
+        "parent/accept-invite/",
+        ParentAcceptInviteView.as_view(),
+        name="parent-accept-invite",
+    ),
     path("academics/", include("apps.academics.urls.academics")),
     path("attendance/", include("apps.attendance.urls.attendance")),
     path("guidance/", include("apps.guidance.urls.guidance")),

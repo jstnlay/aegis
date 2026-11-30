@@ -282,6 +282,14 @@ class RiskScore(TimestampedModel):
         on_delete=models.PROTECT,
         related_name="risk_scores",
     )
+    term = models.ForeignKey(
+        "academics.AcademicTerm",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="risk_scores",
+        help_text="Global term tag; scores from two terms never mix.",
+    )
     computation_status = models.CharField(
         max_length=20,
         choices=ComputationStatus.choices,
@@ -421,6 +429,14 @@ class RiskAlert(TimestampedModel):
     )
     generated_at = models.DateTimeField()
     last_updated = models.DateTimeField(auto_now=True)
+    term = models.ForeignKey(
+        "academics.AcademicTerm",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="risk_alerts",
+        help_text="Global term tag; risk is evaluated within one term.",
+    )
 
     class Meta(TimestampedModel.Meta):
         verbose_name = "risk alert"

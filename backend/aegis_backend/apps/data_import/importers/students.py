@@ -460,11 +460,14 @@ class StudentImporter:
             or profile.guardian_contact != guardian
             or profile.grade_level_id != grade.id
             or profile.section_id != section.id
+            or (self.job.term_id and profile.term_id != self.job.term_id)
         ):
             profile.date_of_birth = dob
             profile.guardian_contact = guardian
             profile.grade_level = grade
             profile.section = section
+            if self.job.term_id:
+                profile.term = self.job.term
             profile_changed = True
         if user_changed:
             user.save(update_fields=["first_name", "last_name"])
@@ -505,11 +508,13 @@ class StudentImporter:
                     date_of_birth=dob,
                     guardian_contact=guardian,
                     enrollment_date=enroll_date,
+                    term=self.job.term,
                 )
                 Enrollment.objects.create(
                     student=profile,
                     section=section,
                     academic_year=ay,
+                    term=self.job.term,
                     date_enrolled=enroll_date,
                 )
         except RowError:
@@ -543,11 +548,13 @@ class StudentImporter:
                     date_of_birth=dob,
                     guardian_contact=guardian,
                     enrollment_date=enroll_date,
+                    term=self.job.term,
                 )
                 Enrollment.objects.create(
                     student=profile,
                     section=section,
                     academic_year=ay,
+                    term=self.job.term,
                     date_enrolled=enroll_date,
                 )
         except RowError:

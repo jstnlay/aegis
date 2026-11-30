@@ -205,6 +205,9 @@ class AttendanceImporter:
             record_obj.section = section
             record_obj.status = status_raw
             record_obj.recorded_by = recorded_by
+            # The selected term wins; without one the model derives it from
+            # the date, so a legacy import still lands in the right term.
+            record_obj.term = self.job.term
             # save() runs full_clean(), which rejects future dates (domain
             # rule).
             try:

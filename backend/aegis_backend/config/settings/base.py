@@ -405,8 +405,13 @@ REST_FRAMEWORK = {
         "password_forgot": "5/min",
         # Reset redemptions are keyed on the token, not the client.
         "password_reset": "10/min",
-        # Parent nominations. Each one reaches an administrator's queue.
+        # Parent invitations. Each one sends an email.
         "parent_invitation": "5/min",
+        # Access-code activation. The request mails a six-digit code; the
+        # verify cap bounds guessing beyond the five attempts the OTP row
+        # itself allows.
+        "activation": "5/min",
+        "activation_verify": "10/min",
     },
     "EXCEPTION_HANDLER": "core.exceptions.custom_exception_handler",
 }
@@ -540,6 +545,22 @@ BREVO_API_KEY = config("BREVO_API_KEY", default="")
 #: ``core.email.Smtp2GoEmailBackend``, which also accepts a single verified
 #: email address as a sender.
 SMTP2GO_API_KEY = config("SMTP2GO_API_KEY", default="")
+
+#: Google Apps Script web-app endpoint. Used by
+#: ``core.email.AppsScriptEmailBackend``. Set EMAIL_BACKEND to
+#: ``core.email.AppsScriptEmailBackend`` to enable it.
+APPS_SCRIPT_EMAIL_URL = config("APPS_SCRIPT_EMAIL_URL", default="")
+
+#: Optional shared secret the Apps Script checks before sending. Sent in the
+#: JSON body; the script compares it with its own Script Property.
+APPS_SCRIPT_EMAIL_SECRET = config("APPS_SCRIPT_EMAIL_SECRET", default="")
+
+#: Reject an activation or invitation address whose domain publishes no MX
+#: record. On by default; a test run turns it off so the suite never depends
+#: on DNS. A transient resolver failure does not reject the address.
+EMAIL_MX_VALIDATION_ENABLED = config(
+    "EMAIL_MX_VALIDATION_ENABLED", default=True, cast=bool
+)
 
 # Web Push (Phase 4). Generate the pair once with `npx web-push
 # generate-vapid-keys` or `py-vapid`; the private key stays server-side and the

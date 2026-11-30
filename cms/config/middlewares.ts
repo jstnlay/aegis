@@ -27,6 +27,9 @@ export default ({ env }: Core.Config.Shared.ConfigParams): Core.Config.Middlewar
     configuredOrigins.length > 0 ? configuredOrigins : isProduction ? [] : DEVELOPMENT_DEFAULT_ORIGINS;
 
   return [
+    // Must stay first: `/health` answers before any middleware that could
+    // touch the database, and before the logger writes a line per probe.
+    'global::health',
     'strapi::logger',
     'strapi::errors',
     // Security headers (helmet) stay enabled with Strapi defaults.

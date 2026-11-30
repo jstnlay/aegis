@@ -60,6 +60,10 @@ describe("role navigation configuration", () => {
       "admin/settings",
       "admin/cms",
       "admin/audit",
+      // Closed registration and multi-term data: the admin term manager and
+      // the role access code issuer, both backed by real routes in `appRoutes`.
+      "admin/terms",
+      "admin/access-codes",
       // Faculty assessments and bulk upload, each backed by a real route in `appRoutes`
       "faculty/assessments",
       "faculty/import",
@@ -426,6 +430,8 @@ describe("route visibility", () => {
         "admin/cms",
         "admin/audit",
         "admin/chatbot",
+        "admin/terms",
+        "admin/access-codes",
       ]) {
         expect(available, `${role} / ${route}`).not.toContain(route)
       }

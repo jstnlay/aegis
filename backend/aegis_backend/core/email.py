@@ -8,15 +8,18 @@ Render's free compute plan blocks outbound traffic on the SMTP ports (25,
 the request hangs until the platform's proxy gives up and answers 500. The
 HTTP APIs are on 443, which is open.
 
-Two providers are supported, because they solve different problems:
+Four providers are supported, because they solve different problems:
 
 * **Resend** needs a verified *domain* to send to anyone, and until then it
   only delivers to the address on the Resend account.
 * **Brevo** needs a verified *email address*, which is enough to send to
   anyone - so a deployment without a domain can still deliver.
-
-A third, **SMTP2GO**, also accepts a single verified email address as a
-sender and is in the same shape as the other two.
+* **SMTP2GO** also accepts a single verified email address as a sender and is
+  in the same shape as the other two.
+* **Google Apps Script** is a web-app URL owned by the school's Google
+  account. It needs no third-party mail account or domain: the script calls
+  ``MailApp.sendEmail`` from the school's own Gmail quota. Useful when the
+  school already has Google Workspace.
 
 Which one is used is the ``EMAIL_BACKEND`` setting; the provider's key is
 read from the environment. All of them keep Django's contract:
@@ -69,9 +72,14 @@ class HttpApiEmailBackend(BaseEmailBackend):
             try:
                 self._send(message)
             except Exception:
+                # The caller owns the user-facing outcome; this log is the
+                # operator's evidence. Recipients are deliberately not logged.
+                logger.exception(
+                    "Mail could not be sent through %s",
+                    type(self).__name__,
+                )
                 if not self.fail_silently:
                     raise
-                logger.exception("Mail could not be sent")
                 continue
             sent += 1
         return sent
@@ -83,13 +91,27 @@ class HttpApiEmailBackend(BaseEmailBackend):
                 f"{self.key_setting} is not set, so no mail can be sent."
             )
 
-        response = requests.post(
-            self.endpoint,
-            json=self.payload(message),
-            headers=self.headers(api_key),
-            timeout=settings.EMAIL_TIMEOUT,
-        )
-        response.raise_for_status()
+        try:
+            response = requests.post(
+                self.endpoint,
+                json=self.payload(message),
+                headers=self.headers(api_key),
+                timeout=settings.EMAIL_TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            raise RuntimeError(
+                f"Could not reach the mail provider: {exc.__class__.__name__}"
+            ) from exc
+
+        try:
+            response.raise_for_status()
+        except requests.HTTPError as exc:
+            # Provider bodies can echo the recipient; only the status and a
+            # short, bounded reason reach the log.
+            detail = str(getattr(response, "text", "") or "")[:300]
+            raise RuntimeError(
+                f"The mail provider answered HTTP {response.status_code}: {detail}"
+            ) from exc
         #: The provider's answer, for a subclass that reads its body.
         self.last_response = response
 
@@ -178,3 +200,69 @@ class BrevoEmailBackend(HttpApiEmailBackend):
 
     def headers(self, api_key):
         return {"api-key": api_key}
+
+
+class AppsScriptEmailBackend(BaseEmailBackend):
+    """
+    Sends mail through a Google Apps Script web app.
+
+    The script receives one JSON POST and calls ``MailApp.sendEmail`` from the
+    school's own Google account. The deployment sets ``APPS_SCRIPT_EMAIL_URL``
+    to the deployed web-app URL and, optionally, ``APPS_SCRIPT_EMAIL_SECRET``
+    to a shared value the script checks before sending anything.
+
+    This backend does not inherit :class:`HttpApiEmailBackend`: there is no
+    provider API key, and the URL is itself the credential, so the request
+    shape is different enough that sharing the key plumbing would obscure it.
+    """
+
+    def send_messages(self, email_messages):
+        if not email_messages:
+            return 0
+
+        sent = 0
+        for message in email_messages:
+            try:
+                self._send(message)
+            except Exception:
+                logger.exception("Mail could not be sent through Apps Script")
+                if not self.fail_silently:
+                    raise
+                continue
+            sent += 1
+        return sent
+
+    def _send(self, message):
+        url = getattr(settings, "APPS_SCRIPT_EMAIL_URL", "")
+        if not url:
+            raise RuntimeError(
+                "APPS_SCRIPT_EMAIL_URL is not set, so no mail can be sent."
+            )
+
+        sender = message.from_email or settings.DEFAULT_FROM_EMAIL
+        _, from_address = parseaddr(sender)
+        payload = {
+            "to": list(message.to),
+            "subject": message.subject or "",
+            "body": message.body or "",
+            "from": from_address,
+        }
+        secret = getattr(settings, "APPS_SCRIPT_EMAIL_SECRET", "")
+        if secret:
+            payload["secret"] = secret
+
+        try:
+            response = requests.post(
+                url,
+                json=payload,
+                timeout=settings.EMAIL_TIMEOUT,
+            )
+        except requests.RequestException as exc:
+            raise RuntimeError(
+                f"Could not reach the Apps Script mail endpoint: {exc.__class__.__name__}"
+            ) from exc
+
+        if response.status_code >= 400:
+            raise RuntimeError(
+                f"The Apps Script mail endpoint answered HTTP {response.status_code}"
+            )

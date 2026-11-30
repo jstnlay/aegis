@@ -243,6 +243,9 @@ class GradeImporter:
                 subject_assignment=subject_assignment,
                 grading_period=grading_period,
             )
+        # The job's term is authoritative. When the job has none, Grade.save()
+        # derives it from the grading period, so no row is left untagged.
+        grade.term = self.job.term
         grade.score = score
         grade.letter_grade = letter_grade
         grade.remarks = remarks

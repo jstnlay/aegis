@@ -19,6 +19,7 @@ import { Link, useLocation } from "react-router-dom"
 
 import { Button } from "@/components/ui/button"
 import { useAuth } from "@/features/auth/AuthContext"
+import { TermSelect } from "@/features/terms/TermFilter"
 import {
   NOTIFICATION_TYPE_LABELS,
   resolveNotificationHref,
@@ -603,6 +604,17 @@ export function Header({
           aria-hidden="true"
           draggable={false}
         />
+      ) : null}
+      {!dashboard ? (
+        /*
+         * The global term filter. It is shown on the working pages (grades,
+         * attendance, analytics, imports) where a dataset belongs to one term,
+         * and hidden on the dashboards, which each carry their own term
+         * summary. Default is the school's active term.
+         */
+        <div className="hidden md:block">
+          <TermSelect />
+        </div>
       ) : null}
       <UserChip />
     </header>

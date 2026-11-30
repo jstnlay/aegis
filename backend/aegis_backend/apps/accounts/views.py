@@ -14,8 +14,10 @@ from rest_framework_simplejwt.views import (
 
 from apps.audit.hooks import audit_account_access_change, audit_successful_logout
 from apps.audit.services import record_audit
-from core.permissions import IsAdminUser
+from core.permissions import IsAdminUser, IsStudentUser
 from core.throttling import (
+    ActivationRateThrottle,
+    ActivationVerifyRateThrottle,
     LoginRateThrottle,
     ParentInvitationRateThrottle,
     PasswordChangeRateThrottle,
@@ -24,15 +26,26 @@ from core.throttling import (
     TokenRefreshRateThrottle,
 )
 
+from .activation import (
+    ActivationError,
+    issue_activation_otp,
+    verify_activation_otp,
+)
 from .models import (
+    AllowedUserRoster,
     ConsentRecord,
     FacultyProfile,
     ParentInvitation,
+    ParentProfile,
+    RoleAccessCode,
     User,
 )
 from .parent_invitation import (
+    ExistingAccountError,
+    InvitationDeliveryError,
     accept_invitation,
     approve_invitation,
+    invite_parent,
     nominate_parent,
     reject_invitation,
 )
@@ -51,6 +64,7 @@ from .serializers import (
     AegisTokenObtainPairSerializer,
     AdminParentInvitationSerializer,
     AdminUserUpdateSerializer,
+    AllowedUserRosterSerializer,
     ConsentRecordSerializer,
     FacultyProfileListSerializer,
     LogoutSerializer,
@@ -59,9 +73,12 @@ from .serializers import (
     ParentInvitationAcceptSerializer,
     ParentInvitationSerializer,
     PasswordResetSerializer,
+    RequestActivationOTPSerializer,
+    RoleAccessCodeSerializer,
     UserSerializer,
     UserCreateSerializer,
     UserProfileSerializer,
+    VerifyActivationOTPSerializer,
 )
 
 logger = logging.getLogger(__name__)
@@ -501,7 +518,15 @@ class PasswordResetView(APIView):
         user = record.user
         user.set_password(serializer.validated_data["new_password"])
         user.must_change_password = False
-        user.save(update_fields=["password", "must_change_password", "updated_at"])
+        user.is_verified = True
+        user.save(
+            update_fields=[
+                "password",
+                "must_change_password",
+                "is_verified",
+                "updated_at",
+            ]
+        )
 
         close_reset_token(record)
         revoke_sessions(user)
@@ -528,20 +553,25 @@ class ParentInvitationCreateView(APIView):
         data = serializer.validated_data
 
         student = None
-        if request.user.role == "student":
+        if request.user.role == User.Role.STUDENT:
             student = getattr(request.user, "student_profile", None)
-        if student is None and data.get("student_code"):
-            from apps.accounts.models import StudentProfile
+        elif request.user.role == User.Role.ADMIN:
+            # An administrator nominates on a child's behalf, by student number.
+            if data.get("student_code"):
+                from apps.accounts.models import StudentProfile
 
-            student = StudentProfile.objects.filter(
-                student_id=data["student_code"]
-            ).first()
+                student = StudentProfile.objects.filter(
+                    student_id=data["student_code"]
+                ).first()
+        else:
+            # A parent, faculty or guidance account has no nomination authority.
+            return Response(
+                {"detail": "Access denied."}, status=status.HTTP_403_FORBIDDEN
+            )
 
         if student is None:
             return Response(
-                {
-                    "detail": "A student number is required to nominate a parent."
-                },
+                {"detail": "A student number is required to nominate a parent."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -559,9 +589,7 @@ class ParentInvitationCreateView(APIView):
                 logger.exception("PARENT_INVITATION audit record failed")
 
         return Response(
-            {
-                "detail": "The nomination was received. The school will review it.",
-            },
+            {"detail": "The nomination was received. The school will review it."},
             status=status.HTTP_202_ACCEPTED,
         )
 
@@ -584,7 +612,15 @@ class ParentInvitationAcceptView(APIView):
 
         try:
             created = accept_invitation(
-                raw_token=data["token"], password=data["password"]
+                raw_token=data["token"],
+                password=data.get("password", ""),
+                existing_user=(
+                    request.user if request.user.is_authenticated else None
+                ),
+            )
+        except ExistingAccountError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_409_CONFLICT
             )
         except ValueError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
@@ -660,3 +696,279 @@ class AdminParentInvitationRejectView(APIView):
         note = (request.data or {}).get("note", "")
         reject_invitation(invitation, reviewer=request.user, note=note)
         return Response({"detail": "Nomination rejected."})
+
+
+# ---------------------------------------------------------------------------
+# Closed, role-based activation (no public registration)
+# ---------------------------------------------------------------------------
+
+ACTIVATION_REQUEST_ANSWER = (
+    "If the access code and address are valid, a six-digit code is on its way."
+)
+
+
+class RequestActivationOTPView(APIView):
+    """
+    POST /api/v1/auth/request-activation-otp/
+
+    Anonymous by design: the access code is the credential. Every unusable
+    case gets the same 202 answer, so this cannot be used to discover which
+    addresses already have accounts or which codes are live.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ActivationRateThrottle]
+
+    def post(self, request):
+        serializer = RequestActivationOTPSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        issue_activation_otp(
+            email=data["email"],
+            access_code=data["access_code"],
+            full_name=data.get("full_name", ""),
+            institutional_id=data.get("institutional_id", ""),
+        )
+        return Response(
+            {"detail": ACTIVATION_REQUEST_ANSWER},
+            status=status.HTTP_202_ACCEPTED,
+        )
+
+
+class VerifyActivationOTPView(APIView):
+    """
+    POST /api/v1/auth/verify-activation-otp/
+
+    The role and module are read from the access code, never from this
+    payload. A successful verification creates the account and its role
+    profile in one transaction.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ActivationVerifyRateThrottle]
+
+    def post(self, request):
+        serializer = VerifyActivationOTPSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            user = verify_activation_otp(
+                email=data["email"],
+                otp=data["otp"],
+                password=data["password"],
+                full_name=data.get("full_name", ""),
+                institutional_id=data.get("institutional_id", ""),
+                student_id=data.get("student_id", ""),
+                employee_id=data.get("employee_id", ""),
+                relationship=data.get(
+                    "relationship",
+                    ParentProfile.RelationshipType.OTHER,
+                ),
+            )
+        except ActivationError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if user is None:
+            return Response(
+                {"detail": "The code is invalid or has expired."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {
+                "detail": "Your account is ready. You can sign in now.",
+                "email": user.email,
+                "role": user.role,
+                "module": user.role,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class RoleAccessCodeListCreateView(generics.ListCreateAPIView):
+    """GET/POST /api/v1/admin/role-access-codes/ - administrator only."""
+
+    queryset = RoleAccessCode.objects.all()
+    serializer_class = RoleAccessCodeSerializer
+    permission_classes = [IsAdminUser]
+
+    def perform_create(self, serializer):
+        code = serializer.save()
+        try:
+            record_audit(
+                action="create", instance=code, user=self.request.user
+            )
+        except Exception:
+            logger.exception("ROLE_ACCESS_CODE audit record failed")
+
+
+class RoleAccessCodeDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """GET/PATCH/DELETE /api/v1/admin/role-access-codes/{id}/."""
+
+    queryset = RoleAccessCode.objects.all()
+    serializer_class = RoleAccessCodeSerializer
+    permission_classes = [IsAdminUser]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+
+    def destroy(self, request, *args, **kwargs):
+        # Revoke, never delete: usage history has to survive the revocation.
+        code = self.get_object()
+        if code.is_active:
+            code.is_active = False
+            code.save(update_fields=["is_active", "updated_at"])
+            try:
+                record_audit(action="update", instance=code, user=request.user)
+            except Exception:
+                logger.exception("ROLE_ACCESS_CODE audit record failed")
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class RoleAccessCodeRevokeView(APIView):
+    """POST /api/v1/admin/role-access-codes/{id}/revoke/."""
+
+    permission_classes = [IsAdminUser]
+
+    def post(self, request, pk):
+        code = RoleAccessCode.objects.filter(pk=pk).first()
+        if code is None:
+            return Response(
+                {"detail": "No access code matches the given id."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        code.is_active = False
+        code.save(update_fields=["is_active", "updated_at"])
+        return Response({"detail": "Access code revoked."})
+
+
+class AllowedUserRosterListCreateView(generics.ListCreateAPIView):
+    """GET/POST /api/v1/admin/allowed-users/ - optional activation roster."""
+
+    queryset = AllowedUserRoster.objects.all()
+    serializer_class = AllowedUserRosterSerializer
+    permission_classes = [IsAdminUser]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        role = self.request.query_params.get("role")
+        if role:
+            qs = qs.filter(assigned_role=role)
+        return qs
+
+
+class AllowedUserRosterDetailView(generics.RetrieveUpdateDestroyAPIView):
+    """GET/PATCH/DELETE /api/v1/admin/allowed-users/{id}/."""
+
+    queryset = AllowedUserRoster.objects.all()
+    serializer_class = AllowedUserRosterSerializer
+    permission_classes = [IsAdminUser]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
+
+
+class StudentInviteParentView(APIView):
+    """
+    POST /api/v1/student/invite-parent/
+
+    A signed-in student invites their own parent. The student is taken from
+    the session, never from the payload, so one student cannot invite a
+    parent for another child.
+    """
+
+    permission_classes = [IsStudentUser]
+    throttle_classes = [ParentInvitationRateThrottle]
+
+    def post(self, request):
+        student = getattr(request.user, "student_profile", None)
+        if student is None:
+            return Response(
+                {"detail": "This account has no student profile."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = ParentInvitationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            invitation, _token = invite_parent(
+                email=data["email"],
+                full_name=data["full_name"],
+                relationship=data["relationship"],
+                student=student,
+                invited_by=request.user,
+            )
+        except InvitationDeliveryError:
+            return Response(
+                {"detail": "Email delivery failed. Please try again."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        if invitation is None:
+            return Response(
+                {
+                    "detail": (
+                        "A live invitation already exists for that address."
+                    )
+                },
+                status=status.HTTP_202_ACCEPTED,
+            )
+
+        try:
+            record_audit(action="create", instance=invitation, user=request.user)
+        except Exception:
+            logger.exception("PARENT_INVITATION audit record failed")
+
+        return Response(
+            {"detail": "Invitation sent to your parent's email address."},
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class ParentAcceptInviteView(APIView):
+    """
+    POST /api/v1/parent/accept-invite/
+
+    The token identifies the child and the invited address. A new address
+    supplies a password and gets a PARENT account; an existing parent signs
+    in first and the same token links the child to that account.
+    """
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ParentInvitationRateThrottle]
+
+    def post(self, request):
+        serializer = ParentInvitationAcceptSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            created = accept_invitation(
+                raw_token=data["token"],
+                password=data.get("password", ""),
+                existing_user=(
+                    request.user if request.user.is_authenticated else None
+                ),
+            )
+        except ExistingAccountError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_409_CONFLICT
+            )
+        except ValueError as exc:
+            return Response(
+                {"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if created is None:
+            return Response(
+                {"detail": "This invitation link is invalid or has expired."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user, _link = created
+        return Response(
+            {
+                "detail": "Your parent account is ready. You can sign in now.",
+                "email": user.email,
+            }
+        )

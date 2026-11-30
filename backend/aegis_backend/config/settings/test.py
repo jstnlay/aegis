@@ -46,6 +46,14 @@ GEMINI_API_KEY = ""
 GEMINI_API_KEYS = ""
 GEMINI_MODEL = "gemini-test-model"
 
+#: No test may depend on live DNS. The address syntax is still validated; the
+#: MX lookup is exercised in its own unit test with a mocked resolver.
+EMAIL_MX_VALIDATION_ENABLED = False
+
+#: Mail is captured in memory, never sent. A test that asserts on an email
+#: reads ``django.core.mail.outbox``.
+EMAIL_BACKEND = "django.core.mail.backends.locmem.EmailBackend"
+
 
 # ---------------------------------------------------------------------------
 # Speed up password hashing in tests
@@ -86,6 +94,8 @@ REST_FRAMEWORK = {
         "password_forgot": "1000000/min",
         "password_reset": "1000000/min",
         "parent_invitation": "1000000/min",
+        "activation": "1000000/min",
+        "activation_verify": "1000000/min",
         "health": "1000000/min",
     },
 }

@@ -21,7 +21,7 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true")
 
     def handle(self, *args, **options):
-        from apps.academics.models import AcademicYear, GradingPeriod
+        from apps.academics.models import AcademicTerm, AcademicYear, GradingPeriod
         from apps.accounts.models import StudentProfile, User
         from apps.guidance.models import RiskAlert, RiskScore
         from apps.notifications.events import dispatch_event
@@ -58,6 +58,7 @@ class Command(BaseCommand):
         model, _metadata = stored
 
         guidance = list(User.objects.filter(role="guidance", is_active=True))
+        term = AcademicTerm.get_active()
         processed = 0
         alerts = 0
         skipped = 0
@@ -80,6 +81,7 @@ class Command(BaseCommand):
 
             score = RiskScore.objects.create(
                 student=student,
+                term=student.term or term,
                 computation_status="ready",
                 risk_score=prediction["risk_score"],
                 risk_level=prediction["risk_level"],
@@ -107,6 +109,7 @@ class Command(BaseCommand):
             )
             alert = RiskAlert.objects.create(
                 student=student,
+                term=student.term or term,
                 risk_level=RiskAlert.RiskLevel.HIGH,
                 risk_factors=factors,
                 source=RiskAlert.Source.DECISION_TREE,

@@ -28,6 +28,7 @@ from core.permissions import (
 )
 
 from .models import (
+    AcademicTerm,
     AcademicYear,
     Enrollment,
     Grade,
@@ -39,6 +40,7 @@ from .models import (
     SubjectAssignment,
 )
 from .serializers import (
+    AcademicTermSerializer,
     AcademicYearSerializer,
     EnrollmentSerializer,
     GradeEncodeSerializer,
@@ -104,6 +106,38 @@ def _get_linked_student_ids(user):
 # ---------------------------------------------------------------------------
 # AcademicYear ViewSet
 # ---------------------------------------------------------------------------
+
+
+class AcademicTermViewSet(viewsets.ModelViewSet):
+    """
+    Global term management.
+
+    - Admin: full CRUD and `activate`.
+    - Everyone else: read-only, so every dashboard can populate its term
+      filter without being able to change the active term.
+    """
+
+    queryset = AcademicTerm.objects.all()
+    serializer_class = AcademicTermSerializer
+    permission_classes = [IsAdminOrReadOnly]
+
+    def perform_create(self, serializer):
+        # The first term is active by default: a fresh deployment must not
+        # have an active-term filter with nothing to select.
+        make_active = not AcademicTerm.objects.filter(is_active=True).exists()
+        serializer.save(is_active=make_active or serializer.validated_data.get("is_active", False))
+
+    @action(
+        detail=True,
+        methods=["post"],
+        permission_classes=[IsAdminUser],
+        url_path="activate",
+    )
+    def activate(self, request, pk=None):
+        term = self.get_object()
+        term.is_active = True
+        term.save(update_fields=["is_active", "updated_at"])
+        return Response(AcademicTermSerializer(term).data)
 
 
 class AcademicYearViewSet(viewsets.ModelViewSet):

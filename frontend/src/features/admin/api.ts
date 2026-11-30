@@ -109,6 +109,7 @@ import { apiClient } from "@/lib/api"
 import { filenameFromDisposition } from "@/lib/export"
 import { IMPORT_JOB_POLL_INTERVAL_MS, isImportJobLive } from "@/lib/importJobs"
 import { fetchAllPages } from "@/lib/pagination"
+import { useTermFilter } from "@/features/terms/TermFilter"
 
 /* ========================================================================== */
 /* §1/§2 Users                                                                */
@@ -693,13 +694,14 @@ export interface SectionPerformance {
 
 /** `{status, data}` envelope. `GET /analytics/school-wide/`. */
 export function useSchoolWideMetrics() {
+  const { termId } = useTermFilter()
   return useQuery<SchoolWideMetrics, Error>({
-    queryKey: ["analytics", "school-wide"],
+    queryKey: ["analytics", "school-wide", termId ?? ""],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: SchoolWideMetrics
-      }>("/analytics/school-wide/")
+      }>(termQuery("/analytics/school-wide/", termId))
       return data.data
     },
   })
@@ -714,13 +716,14 @@ export function useSchoolWideMetrics() {
  * implying a modelled risk picture that does not exist.
  */
 export function useRiskDistribution() {
+  const { termId } = useTermFilter()
   return useQuery<RiskDistributionSummary, Error>({
-    queryKey: ["analytics", "risk-distribution"],
+    queryKey: ["analytics", "risk-distribution", termId ?? ""],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: RiskDistributionSummary
-      }>("/analytics/risk-distribution/")
+      }>(termQuery("/analytics/risk-distribution/", termId))
       return data.data
     },
   })
@@ -733,13 +736,14 @@ export function useRiskDistribution() {
  * array, unlike `school-wide` whose data *is* the object.
  */
 export function useGradeLevelComparison() {
+  const { termId } = useTermFilter()
   return useQuery<GradeLevelComparison[], Error>({
-    queryKey: ["analytics", "grade-level-comparison"],
+    queryKey: ["analytics", "grade-level-comparison", termId ?? ""],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: { grade_levels: GradeLevelComparison[] }
-      }>("/analytics/grade-levels/comparison/")
+      }>(termQuery("/analytics/grade-levels/comparison/", termId))
       return data.data.grade_levels
     },
   })
@@ -802,14 +806,20 @@ export interface AttendanceTrend {
 }
 
 export function useStudentAcademicTrend(studentId: string | null) {
+  const { termId } = useTermFilter()
   return useQuery<AcademicTrend, Error>({
-    queryKey: ["analytics", "student-academic-trend", studentId],
+    queryKey: ["analytics", "student-academic-trend", studentId, termId ?? ""],
     enabled: Boolean(studentId),
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: AcademicTrend
-      }>(`/analytics/students/${studentId ?? ""}/academic-trend/`)
+      }>(
+        termQuery(
+          `/analytics/students/${studentId ?? ""}/academic-trend/`,
+          termId
+        )
+      )
       return data.data
     },
   })
@@ -819,6 +829,7 @@ export function useStudentAttendanceTrend(
   studentId: string | null,
   range?: { from?: string; to?: string }
 ) {
+  const { termId } = useTermFilter()
   return useQuery<AttendanceTrend, Error>({
     queryKey: [
       "analytics",
@@ -826,12 +837,14 @@ export function useStudentAttendanceTrend(
       studentId,
       range?.from ?? "",
       range?.to ?? "",
+      termId ?? "",
     ],
     enabled: Boolean(studentId),
     queryFn: async () => {
       const params = new URLSearchParams()
       if (range?.from) params.set("date_from", range.from)
       if (range?.to) params.set("date_to", range.to)
+      if (termId) params.set("term_id", termId)
       const query = params.toString()
       const { data } = await apiClient.get<{
         status: string
@@ -848,17 +861,23 @@ export function useStudentAttendanceTrend(
 
 /** Per-period averages across the school. Staff or administrator. */
 export function useSchoolWideAcademicTrend(academicYearId?: string | null) {
+  const { termId } = useTermFilter()
   return useQuery<{ periods: AcademicTrendPeriod[] }, Error>({
-    queryKey: ["analytics", "school-wide-academic-trend", academicYearId ?? ""],
+    queryKey: [
+      "analytics",
+      "school-wide-academic-trend",
+      academicYearId ?? "",
+      termId ?? "",
+    ],
     queryFn: async () => {
+      const params = new URLSearchParams()
+      if (academicYearId) params.set("academic_year", academicYearId)
+      if (termId) params.set("term_id", termId)
+      const query = params.toString()
       const { data } = await apiClient.get<{
         status: string
         data: { periods: AcademicTrendPeriod[] }
-      }>(
-        `/analytics/academic-trend/${
-          academicYearId ? `?academic_year=${academicYearId}` : ""
-        }`
-      )
+      }>(`/analytics/academic-trend/${query ? `?${query}` : ""}`)
       return data.data
     },
   })
@@ -869,17 +888,20 @@ export function useSchoolWideAttendanceTrend(range?: {
   from?: string
   to?: string
 }) {
+  const { termId } = useTermFilter()
   return useQuery<AttendanceTrend, Error>({
     queryKey: [
       "analytics",
       "school-wide-attendance-trend",
       range?.from ?? "",
       range?.to ?? "",
+      termId ?? "",
     ],
     queryFn: async () => {
       const params = new URLSearchParams()
       if (range?.from) params.set("date_from", range.from)
       if (range?.to) params.set("date_to", range.to)
+      if (termId) params.set("term_id", termId)
       const query = params.toString()
       const { data } = await apiClient.get<{
         status: string
@@ -917,13 +939,18 @@ export interface ForecastResult {
 export type ForecastMetric = "grade_average" | "attendance_rate" | "risk_alerts"
 
 export function useForecast(metric: ForecastMetric, months: number) {
+  const { termId } = useTermFilter()
   return useQuery<ForecastResult, Error>({
-    queryKey: ["analytics", "forecast", metric, months],
+    queryKey: ["analytics", "forecast", metric, months, termId ?? ""],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: ForecastResult
-      }>(`/analytics/forecast/?metric=${metric}&months=${months}`)
+      }>(
+        `/analytics/forecast/?metric=${metric}&months=${months}${
+          termId ? `&term_id=${termId}` : ""
+        }`
+      )
       return data.data
     },
   })
@@ -955,13 +982,14 @@ export function useForecast(metric: ForecastMetric, months: number) {
  * Periods are keyed by name, so callers order the axis themselves.
  */
 export function useSubjectTrends() {
+  const { termId } = useTermFilter()
   return useQuery<Record<string, Record<string, number>>, Error>({
-    queryKey: ["analytics", "subject-trends"],
+    queryKey: ["analytics", "subject-trends", termId ?? ""],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: { subject_trends: Record<string, Record<string, number>> }
-      }>("/analytics/subjects/trends/")
+      }>(termQuery("/analytics/subjects/trends/", termId))
       return data.data.subject_trends
     },
   })
@@ -969,17 +997,31 @@ export function useSubjectTrends() {
 
 /** `{status, data}` for one section. `GET /analytics/sections/{id}/performance/`. */
 export function useSectionPerformance(sectionId: string | null) {
+  const { termId } = useTermFilter()
   return useQuery<SectionPerformance, Error>({
-    queryKey: ["analytics", "section-performance", sectionId],
+    queryKey: ["analytics", "section-performance", sectionId, termId ?? ""],
     enabled: Boolean(sectionId),
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: SectionPerformance
-      }>(`/analytics/sections/${sectionId ?? ""}/performance/`)
+      }>(
+        termQuery(`/analytics/sections/${sectionId ?? ""}/performance/`, termId)
+      )
       return data.data
     },
   })
+}
+
+/**
+ * Add the selected term to a request path.
+ *
+ * Every aggregate below is scoped to one term; without this the dashboard
+ * would silently mix two terms' numbers. A blank term means "whatever the
+ * server considers current", which is the active term.
+ */
+function termQuery(path: string, termId: string | null): string {
+  return termId ? `${path}?term_id=${termId}` : path
 }
 
 /* ========================================================================== */
@@ -1120,6 +1162,7 @@ export function useImportJob(jobId: string | null) {
  */
 export function useCreateImportJob() {
   const queryClient = useQueryClient()
+  const { termId } = useTermFilter()
   return useMutation<
     ImportJobDetail,
     Error,
@@ -1130,6 +1173,9 @@ export function useCreateImportJob() {
       body.append("file", file)
       if (importType) body.append("import_type", importType)
       if (sheet?.trim()) body.append("sheet", sheet.trim())
+      // The import is tagged with the selected term, so the rows land in the
+      // term the administrator is looking at rather than the active one.
+      if (termId) body.append("term_id", termId)
       const { data } = await apiClient.post<ImportJobDetail>(
         "/data-import/jobs/",
         body,
@@ -1601,6 +1647,151 @@ export function useRejectParentInvitation() {
       void queryClient.invalidateQueries({
         queryKey: ["admin", "parent-invitations"],
       })
+    },
+  })
+}
+
+/* ========================================================================== */
+/* §8 Closed registration: role access codes and the optional roster          */
+/* ========================================================================== */
+
+/**
+ * A school-issued activation code.
+ *
+ * AEGIS has no public registration. This code is the only self-service way to
+ * create an account, and it carries the role and module the account receives:
+ * the applicant cannot choose either. `GET/POST /admin/role-access-codes/`,
+ * administrator-only.
+ */
+export interface RoleAccessCode {
+  id: string
+  code: string
+  assigned_role: UserRole
+  assigned_module: string
+  max_uses: number
+  used_count: number
+  expires_at: string | null
+  is_active: boolean
+  /** Server-computed: active, unexpired and not used up. */
+  is_usable: boolean
+  uses_left: number
+  created_at: string
+}
+
+export function useRoleAccessCodes() {
+  return useQuery<RoleAccessCode[], Error>({
+    queryKey: ["admin", "role-access-codes"],
+    queryFn: async () => {
+      const { results } = await fetchAllPages<RoleAccessCode>(
+        "/admin/role-access-codes/"
+      )
+      return results
+    },
+  })
+}
+
+/** Issue a code. Leave `code` blank and the server generates one. */
+export function useCreateRoleAccessCode() {
+  const queryClient = useQueryClient()
+  return useMutation<
+    RoleAccessCode,
+    Error,
+    {
+      code?: string
+      assigned_role: UserRole
+      assigned_module?: string
+      max_uses: number
+      expires_at?: string | null
+    }
+  >({
+    mutationFn: async (payload) => {
+      const { data } = await apiClient.post<RoleAccessCode>(
+        "/admin/role-access-codes/",
+        payload
+      )
+      return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "role-access-codes"],
+      })
+    },
+  })
+}
+
+/** Revoke a code. Usage history survives; the code simply stops working. */
+export function useRevokeRoleAccessCode() {
+  const queryClient = useQueryClient()
+  return useMutation<void, Error, { id: string }>({
+    mutationFn: async ({ id }) => {
+      await apiClient.post(`/admin/role-access-codes/${id}/revoke/`, {})
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["admin", "role-access-codes"],
+      })
+    },
+  })
+}
+
+/**
+ * The optional activation roster.
+ *
+ * When a deployment wants a second check, it lists the people it expects.
+ * Activation then requires the institutional id to be on this list and
+ * unclaimed. `GET/POST /admin/allowed-users/`, administrator-only.
+ */
+export interface AllowedUserRosterEntry {
+  id: string
+  institutional_id: string
+  full_name: string
+  assigned_role: UserRole
+  is_claimed: boolean
+  claimed_by_email: string | null
+  claimed_at: string | null
+  created_at: string
+}
+
+export function useAllowedUsers() {
+  return useQuery<AllowedUserRosterEntry[], Error>({
+    queryKey: ["admin", "allowed-users"],
+    queryFn: async () => {
+      const { results } = await fetchAllPages<AllowedUserRosterEntry>(
+        "/admin/allowed-users/"
+      )
+      return results
+    },
+  })
+}
+
+export function useCreateAllowedUser() {
+  const queryClient = useQueryClient()
+  return useMutation<
+    AllowedUserRosterEntry,
+    Error,
+    { institutional_id: string; full_name: string; assigned_role: UserRole }
+  >({
+    mutationFn: async (payload) => {
+      const { data } = await apiClient.post<AllowedUserRosterEntry>(
+        "/admin/allowed-users/",
+        payload
+      )
+      return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "allowed-users"] })
+    },
+  })
+}
+
+export function useDeleteAllowedUser() {
+  const queryClient = useQueryClient()
+  return useMutation<void, Error, { id: string }>({
+    mutationFn: async ({ id }) => {
+      await apiClient.delete(`/admin/allowed-users/${id}/`)
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "allowed-users"] })
     },
   })
 }

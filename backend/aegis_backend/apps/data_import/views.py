@@ -271,6 +271,20 @@ class ImportJobViewSet(viewsets.ModelViewSet):
         # named" rather than a worksheet titled "".
         sheet = serializer.validated_data.get("sheet") or None
 
+        # Optional term selection. No term id means the active term, so the
+        # whole import is tagged and never mixes two terms.
+        from apps.academics.models import AcademicTerm
+
+        term = AcademicTerm.get_active()
+        requested_term_id = serializer.validated_data.get("term_id")
+        if requested_term_id:
+            term = AcademicTerm.objects.filter(pk=requested_term_id).first()
+            if term is None:
+                return Response(
+                    {"detail": "The selected term does not exist."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
         # Detect actual file type from content bytes, not the extension.
         file_type = _detect_file_type(uploaded_file)
 
@@ -279,6 +293,7 @@ class ImportJobViewSet(viewsets.ModelViewSet):
             file=uploaded_file,
             file_type=file_type,
             import_type=import_type,
+            term=term,
             status=JobStatus.PENDING,
         )
 

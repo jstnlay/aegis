@@ -192,6 +192,30 @@ class PasswordResetRateThrottle(ClientIdentMixin, SimpleRateThrottle):
         }
 
 
+class ActivationRateThrottle(ClientIdentMixin, SimpleRateThrottle):
+    """Per-client-IP cap on activation-code requests (scope: "activation")."""
+
+    scope = "activation"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": self.get_ident(request),
+        }
+
+
+class ActivationVerifyRateThrottle(ClientIdentMixin, SimpleRateThrottle):
+    """Per-client-IP cap on OTP redemption attempts (scope: "activation_verify")."""
+
+    scope = "activation_verify"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": self.get_ident(request),
+        }
+
+
 class ParentInvitationRateThrottle(ClientIdentMixin, SimpleRateThrottle):
     """
     Per-client-IP cap on parent nominations (scope: "parent_invitation").

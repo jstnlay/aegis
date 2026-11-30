@@ -10,6 +10,7 @@ from apps.accounts.models import StudentProfile, User
 from apps.accounts.validators import validate_guardian_contact
 
 from .models import (
+    AcademicTerm,
     AcademicYear,
     Enrollment,
     Grade,
@@ -37,6 +38,31 @@ class AcademicYearSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     {"is_current": "Another academic year is already marked as current."}
                 )
+        return data
+
+
+class AcademicTermSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = AcademicTerm
+        fields = (
+            "id",
+            "name",
+            "academic_year",
+            "is_active",
+            "start_date",
+            "end_date",
+            "created_at",
+            "updated_at",
+        )
+        read_only_fields = ("id", "created_at", "updated_at")
+
+    def validate(self, data):
+        start = data.get("start_date")
+        end = data.get("end_date")
+        if start and end and start >= end:
+            raise serializers.ValidationError(
+                {"end_date": "End date must be after start date."}
+            )
         return data
 
 
@@ -122,6 +148,7 @@ class GradingPeriodSerializer(serializers.ModelSerializer):
             "id",
             "academic_year",
             "academic_year_name",
+            "academic_term",
             "name",
             "order",
             "start_date",
@@ -312,6 +339,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
             "age",
             "academic_year",
             "academic_year_name",
+            "term",
             "date_enrolled",
             "is_active",
             "created_at",
@@ -342,6 +370,7 @@ class GradeSerializer(serializers.ModelSerializer):
             "section_name",
             "grading_period",
             "grading_period_name",
+            "term",
             "score",
             "letter_grade",
             "remarks",

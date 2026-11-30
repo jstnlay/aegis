@@ -154,3 +154,49 @@ export async function acceptParentInvitationRequest(payload: {
     throw normalizeApiError(error)
   }
 }
+
+/**
+ * POST /api/v1/auth/request-activation-otp/ - ask for a six-digit code.
+ *
+ * The access code is the credential: the server answers the same way whether
+ * or not the address can be activated, so this cannot be used to discover
+ * which addresses already have accounts.
+ */
+export async function requestActivationOtpRequest(payload: {
+  email: string
+  full_name?: string
+  access_code: string
+  institutional_id?: string
+}): Promise<void> {
+  try {
+    await apiClient.post("/auth/request-activation-otp/", payload, {
+      timeout: 60_000,
+    })
+  } catch (error) {
+    throw normalizeApiError(error)
+  }
+}
+
+/** POST /api/v1/auth/verify-activation-otp/ - redeem the code and set a password. */
+export async function verifyActivationOtpRequest(payload: {
+  email: string
+  otp: string
+  password: string
+  confirm_password: string
+  full_name?: string
+  institutional_id?: string
+  student_id?: string
+  employee_id?: string
+  relationship?: string
+}): Promise<{ detail: string; email: string; role: string }> {
+  try {
+    const { data } = await apiClient.post<{
+      detail: string
+      email: string
+      role: string
+    }>("/auth/verify-activation-otp/", payload)
+    return data
+  } catch (error) {
+    throw normalizeApiError(error)
+  }
+}

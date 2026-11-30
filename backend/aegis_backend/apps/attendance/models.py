@@ -36,6 +36,14 @@ class AttendanceRecord(TimestampedModel):
     )
     date = models.DateField()
     status = models.CharField(max_length=10, choices=Status.choices)
+    term = models.ForeignKey(
+        "academics.AcademicTerm",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="attendance_records",
+        help_text="Global term tag; derived from the date when omitted.",
+    )
     recorded_by = models.ForeignKey(
         "accounts.FacultyProfile",
         on_delete=models.PROTECT,
@@ -68,5 +76,9 @@ class AttendanceRecord(TimestampedModel):
             )
 
     def save(self, *args, **kwargs):
+        if self.term_id is None and self.date:
+            from apps.academics.models import AcademicTerm
+
+            self.term = AcademicTerm.for_date(self.date)
         self.full_clean()
         super().save(*args, **kwargs)

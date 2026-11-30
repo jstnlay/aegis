@@ -6,7 +6,9 @@ schedules, grading periods, enrollments, and grades.
 """
 
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
+from django.db.models import Q
+from django.utils import timezone
 
 from core.models import UUIDModel, TimestampedModel
 
@@ -27,6 +29,79 @@ class AcademicYear(TimestampedModel):
     def clean(self):
         if self.start_date and self.end_date and self.start_date >= self.end_date:
             raise ValidationError({"end_date": "End date must be after start date."})
+
+
+class AcademicTerm(TimestampedModel):
+    """
+    The school term a dataset belongs to.
+
+    This is the global filter the five dashboards share. Exactly one row is
+    active: the default a page opens on. History is never deleted, so last
+    term's grades, attendance and analytics stay queryable by their own
+    ``term``.
+
+    ``name`` is the human label ("First Term"); ``academic_year`` is the
+    school year string ("2025-2026"). The optional dates let attendance and
+    imported rows be assigned to the term that contains their date.
+    """
+
+    name = models.CharField(max_length=50)
+    academic_year = models.CharField(max_length=20)
+    is_active = models.BooleanField(default=False)
+    start_date = models.DateField(null=True, blank=True)
+    end_date = models.DateField(null=True, blank=True)
+
+    class Meta:
+        verbose_name = "academic term"
+        verbose_name_plural = "academic terms"
+        ordering = ["-academic_year", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["name", "academic_year"],
+                name="unique_term_per_academic_year",
+            ),
+            # At most one active term. The save() below closes the previous
+            # one in the same transaction; this constraint is the backstop
+            # for a writer that bypasses save().
+            models.UniqueConstraint(
+                fields=["is_active"],
+                condition=Q(is_active=True),
+                name="one_active_academic_term",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.academic_year})"
+
+    def clean(self):
+        if self.start_date and self.end_date and self.start_date >= self.end_date:
+            raise ValidationError(
+                {"end_date": "End date must be after start date."}
+            )
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            if self.is_active:
+                AcademicTerm.objects.select_for_update().filter(
+                    is_active=True
+                ).exclude(pk=self.pk).update(is_active=False)
+            super().save(*args, **kwargs)
+
+    @classmethod
+    def get_active(cls):
+        """The active term, falling back to the newest for an empty table."""
+        return cls.objects.filter(is_active=True).first() or cls.objects.first()
+
+    @classmethod
+    def for_date(cls, value):
+        """The term whose date range contains ``value``, if any."""
+        if value is None:
+            return None
+        return (
+            cls.objects.filter(start_date__lte=value, end_date__gte=value)
+            .order_by("-is_active", "-academic_year")
+            .first()
+        )
 
 
 class GradeLevel(UUIDModel):
@@ -129,6 +204,14 @@ class GradingPeriod(UUIDModel):
     academic_year = models.ForeignKey(
         AcademicYear, on_delete=models.PROTECT, related_name="grading_periods"
     )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="grading_periods",
+        help_text="The global term this grading period rolls up to.",
+    )
     name = models.CharField(max_length=50, help_text='e.g., "1st Quarter"')
     order = models.PositiveIntegerField()
     start_date = models.DateField()
@@ -169,6 +252,13 @@ class Enrollment(TimestampedModel):
     academic_year = models.ForeignKey(
         AcademicYear, on_delete=models.PROTECT, related_name="enrollments"
     )
+    term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="enrollments",
+    )
     date_enrolled = models.DateField()
     is_active = models.BooleanField(default=True)
 
@@ -202,6 +292,15 @@ class Grade(TimestampedModel):
     )
     grading_period = models.ForeignKey(
         GradingPeriod, on_delete=models.PROTECT, related_name="grades"
+    )
+    #: Global term tag. Derived from the grading period when not supplied, so
+    #: every grade written through any path is filterable by term.
+    term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="grades",
     )
     score = models.DecimalField(
         max_digits=5, decimal_places=2, null=True, blank=True,
@@ -260,6 +359,20 @@ class Grade(TimestampedModel):
                     }
                 )
 
+            if (
+                self.term_id
+                and gp.academic_term_id
+                and self.term_id != gp.academic_term_id
+            ):
+                raise ValidationError(
+                    {
+                        "term": (
+                            "The term does not match the grading period's "
+                            "academic term."
+                        )
+                    }
+                )
+
             if not Enrollment.objects.filter(
                 student_id=self.student_id,
                 section_id=sa.section_id,
@@ -276,5 +389,11 @@ class Grade(TimestampedModel):
                 )
 
     def save(self, *args, **kwargs):
+        if self.term_id is None and self.grading_period_id:
+            self.term_id = (
+                GradingPeriod.objects.filter(pk=self.grading_period_id)
+                .values_list("academic_term_id", flat=True)
+                .first()
+            )
         self.full_clean()
         super().save(*args, **kwargs)

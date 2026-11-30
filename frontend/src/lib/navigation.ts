@@ -157,6 +157,36 @@ const ADMIN_ACADEMIC_STRUCTURE: NavItem = {
 }
 
 /**
+ * The global academic term.
+ *
+ * Exactly one term is active — the default every dataset and dashboard is
+ * scoped to. Grades, attendance, risk, analytics and imports are all tagged
+ * with a term, so the filter the five dashboards share is managed here.
+ */
+const ADMIN_TERMS: NavItem = {
+  route: "admin/terms",
+  label: "Terms",
+  icon: CalendarDays,
+  allowedRoles: ["admin"],
+  status: "available",
+}
+
+/**
+ * Closed registration.
+ *
+ * A school-issued access code is the only self-service way to create an
+ * account. Each code carries the role and module the account receives, so an
+ * applicant never chooses their own privilege.
+ */
+const ADMIN_ACCESS_CODES: NavItem = {
+  route: "admin/access-codes",
+  label: "Access Codes",
+  icon: UserCog,
+  allowedRoles: ["admin"],
+  status: "available",
+}
+
+/**
  * Grade oversight and finalization.
  *
  * `GradeViewSet.get_permissions()` grants the `finalize` action to
@@ -686,6 +716,7 @@ const ADMIN_NAVIGATION: readonly NavGroup[] = [
     heading: "Administration",
     items: [
       ADMIN_ACADEMIC_STRUCTURE,
+      ADMIN_TERMS,
       ADMIN_GRADES,
       ADMIN_ATTENDANCE,
       ADMIN_ANALYTICS,
@@ -695,6 +726,7 @@ const ADMIN_NAVIGATION: readonly NavGroup[] = [
     heading: "School Operations",
     items: [
       ADMIN_USERS,
+      ADMIN_ACCESS_CODES,
       ADMIN_DATA,
       ADMIN_SETTINGS,
       ADMIN_CMS,

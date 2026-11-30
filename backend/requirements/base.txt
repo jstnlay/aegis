@@ -19,6 +19,11 @@ google-genai>=1.0,<2.0
 # Field encryption of student free text (AES-SIV).
 cryptography>=42,<51
 
+# Email-domain MX validation for self-service activation and parent
+# invitations. Syntax alone accepts addresses at domains that cannot receive
+# mail, which turns an invite into a silent dead end.
+dnspython>=2.6,<3.0
+
 # Web Push (Phase 4): encrypts the payload for one browser endpoint and
 # signs the request with the deployment's VAPID key.
 pywebpush>=2.0,<3.0

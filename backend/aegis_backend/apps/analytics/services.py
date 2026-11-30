@@ -25,7 +25,19 @@ def _scope_academic_year(academic_year_id=None):
     return {}
 
 
-def student_academic_metrics(student_profile) -> dict[str, Any]:
+def _scope_term(term_id=None):
+    """Return the global-term filter dict (or empty).
+
+    Every aggregate that reads Grade, AttendanceRecord or RiskAlert takes
+    this, so a caller can pin a dashboard to one term and no query can mix
+    rows from two.
+    """
+    if term_id:
+        return {"term_id": term_id}
+    return {}
+
+
+def student_academic_metrics(student_profile, term_id=None) -> dict[str, Any]:
     """
     Aggregated academic metrics for a single student.
 
@@ -37,6 +49,7 @@ def student_academic_metrics(student_profile) -> dict[str, Any]:
         student=student_profile,
         score__isnull=False,
         status="finalized",
+        **_scope_term(term_id),
     ).select_related("subject_assignment__subject", "grading_period")
 
     if not grades.exists():
@@ -61,7 +74,7 @@ def student_academic_metrics(student_profile) -> dict[str, Any]:
     }
 
 
-def student_period_trend(student_profile) -> dict[str, Any]:
+def student_period_trend(student_profile, term_id=None) -> dict[str, Any]:
     """
     Real per-grading-period averages for one student.
 
@@ -86,6 +99,7 @@ def student_period_trend(student_profile) -> dict[str, Any]:
         Grade.objects.filter(
             student=student_profile,
             status="finalized",
+            **_scope_term(term_id),
         )
         .values(
             "grading_period__id",
@@ -142,7 +156,7 @@ def _period_buckets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def student_attendance_trend(
-    student_profile, from_date=None, to_date=None
+    student_profile, from_date=None, to_date=None, term_id=None
 ) -> dict[str, Any]:
     """
     Per-day present / late / absent counts for one student.
@@ -162,7 +176,9 @@ def student_attendance_trend(
     """
     from apps.attendance.models import AttendanceRecord
 
-    records = AttendanceRecord.objects.filter(student=student_profile)
+    records = AttendanceRecord.objects.filter(
+        student=student_profile, **_scope_term(term_id)
+    )
     if from_date is not None:
         records = records.filter(date__gte=from_date)
     if to_date is not None:
@@ -194,7 +210,7 @@ def student_attendance_trend(
     }
 
 
-def school_wide_period_trend(academic_year_id=None) -> dict[str, Any]:
+def school_wide_period_trend(academic_year_id=None, term_id=None) -> dict[str, Any]:
     """
     Per-grading-period averages across every student.
 
@@ -205,7 +221,7 @@ def school_wide_period_trend(academic_year_id=None) -> dict[str, Any]:
     """
     from apps.academics.models import Grade
 
-    filters = {"status": "finalized"}
+    filters = {"status": "finalized", **_scope_term(term_id)}
     if academic_year_id:
         filters["subject_assignment__academic_year_id"] = academic_year_id
 
@@ -223,7 +239,9 @@ def school_wide_period_trend(academic_year_id=None) -> dict[str, Any]:
     return {"periods": _period_buckets(rows)}
 
 
-def school_wide_attendance_trend(from_date=None, to_date=None) -> dict[str, Any]:
+def school_wide_attendance_trend(
+    from_date=None, to_date=None, term_id=None
+) -> dict[str, Any]:
     """
     Per-day present / late / absent counts across every student.
 
@@ -233,7 +251,7 @@ def school_wide_attendance_trend(from_date=None, to_date=None) -> dict[str, Any]
     """
     from apps.attendance.models import AttendanceRecord
 
-    records = AttendanceRecord.objects.all()
+    records = AttendanceRecord.objects.filter(**_scope_term(term_id))
     if from_date is not None:
         records = records.filter(date__gte=from_date)
     if to_date is not None:
@@ -261,11 +279,13 @@ def school_wide_attendance_trend(from_date=None, to_date=None) -> dict[str, Any]
     return {"days": days}
 
 
-def student_attendance_summary(student_profile) -> dict[str, Any]:
+def student_attendance_summary(student_profile, term_id=None) -> dict[str, Any]:
     """Attendance summary for a single student."""
     from apps.attendance.models import AttendanceRecord
 
-    records = AttendanceRecord.objects.filter(student=student_profile)
+    records = AttendanceRecord.objects.filter(
+        student=student_profile, **_scope_term(term_id)
+    )
     total = records.count()
     if total == 0:
         return {"student_id": str(student_profile.id), "has_data": False}
@@ -287,11 +307,11 @@ def student_attendance_summary(student_profile) -> dict[str, Any]:
     }
 
 
-def section_performance(section, academic_year_id=None) -> dict[str, Any]:
+def section_performance(section, academic_year_id=None, term_id=None) -> dict[str, Any]:
     """Aggregated performance metrics for a section."""
     from apps.academics.models import Grade
 
-    filters = {"subject_assignment__section": section}
+    filters = {"subject_assignment__section": section, **_scope_term(term_id)}
     if academic_year_id:
         filters["subject_assignment__academic_year_id"] = academic_year_id
 
@@ -321,7 +341,7 @@ def section_performance(section, academic_year_id=None) -> dict[str, Any]:
     }
 
 
-def grade_level_comparison() -> dict[str, Any]:
+def grade_level_comparison(term_id=None) -> dict[str, Any]:
     """Compare average performance across grade levels."""
     from apps.academics.models import Grade, GradeLevel
 
@@ -331,6 +351,7 @@ def grade_level_comparison() -> dict[str, Any]:
             subject_assignment__section__grade_level=gl,
             score__isnull=False,
             status="finalized",
+            **_scope_term(term_id),
         )
         avg = grades.aggregate(avg=Avg("score"))["avg"]
         results.append({
@@ -344,11 +365,15 @@ def grade_level_comparison() -> dict[str, Any]:
     return {"grade_levels": results}
 
 
-def subject_trends(academic_year_id=None) -> dict[str, Any]:
+def subject_trends(academic_year_id=None, term_id=None) -> dict[str, Any]:
     """Subject performance trends."""
     from apps.academics.models import Grade
 
-    filters = {"score__isnull": False, "status": "finalized"}
+    filters = {
+        "score__isnull": False,
+        "status": "finalized",
+        **_scope_term(term_id),
+    }
     if academic_year_id:
         filters["subject_assignment__academic_year_id"] = academic_year_id
 
@@ -374,14 +399,16 @@ def subject_trends(academic_year_id=None) -> dict[str, Any]:
     return {"subject_trends": result}
 
 
-def school_wide_aggregates() -> dict[str, Any]:
+def school_wide_aggregates(term_id=None) -> dict[str, Any]:
     """School-wide aggregate metrics (anonymized for admin)."""
     from apps.academics.models import Grade, GradeLevel
     from apps.accounts.models import StudentProfile
 
-    total_students = StudentProfile.objects.filter(is_active=True).count()
+    total_students = StudentProfile.objects.filter(
+        is_active=True, **_scope_term(term_id)
+    ).count()
     avg_grade = Grade.objects.filter(
-        score__isnull=False, status="finalized"
+        score__isnull=False, status="finalized", **_scope_term(term_id)
     ).aggregate(avg=Avg("score"))["avg"]
 
     return {
@@ -397,7 +424,7 @@ def school_wide_aggregates() -> dict[str, Any]:
     }
 
 
-def risk_distribution() -> dict[str, Any]:
+def risk_distribution(term_id=None) -> dict[str, Any]:
     """Distribution of risk levels across students (from latest RiskScore).
 
     Also returns two alert aggregates for the admin dashboard: the number of
@@ -408,7 +435,9 @@ def risk_distribution() -> dict[str, Any]:
 
     # Latest RiskScore per student (only READY status)
     latest_scores = set()
-    all_scores = RiskScore.objects.filter(computation_status="ready")
+    all_scores = RiskScore.objects.filter(
+        computation_status="ready", **_scope_term(term_id)
+    )
     distribution = {"low": 0, "moderate": 0, "high": 0, "insufficient_data": 0}
 
     for score in all_scores:
@@ -450,13 +479,17 @@ def risk_distribution() -> dict[str, Any]:
     }
 
 
-def low_performance_students(threshold=75, limit=20) -> list[dict[str, Any]]:
+def low_performance_students(
+    threshold=75, limit=20, term_id=None
+) -> list[dict[str, Any]]:
     """Students with lowest current-term grade averages."""
     from apps.academics.models import Grade
 
     # Group grades by student and compute average
     grade_rows = (
-        Grade.objects.filter(score__isnull=False, status="finalized")
+        Grade.objects.filter(
+            score__isnull=False, status="finalized", **_scope_term(term_id)
+        )
         .select_related("student__user")
     )
 
@@ -506,13 +539,13 @@ FORECAST_HORIZONS = (1, 3, 6, 12)
 MIN_FORECAST_POINTS = 3
 
 
-def _series_grade_average() -> list[tuple[str, float]]:
+def _series_grade_average(term_id=None) -> list[tuple[str, float]]:
     """Mean finalized grade score per month, by the period's end month."""
     from apps.academics.models import Grade
 
     buckets: dict[str, list[float]] = {}
     for score, end_date in Grade.objects.filter(
-        status="finalized", score__isnull=False
+        status="finalized", score__isnull=False, **_scope_term(term_id)
     ).values_list("score", "grading_period__end_date"):
         if end_date is None:
             continue
@@ -523,12 +556,14 @@ def _series_grade_average() -> list[tuple[str, float]]:
     ]
 
 
-def _series_attendance_rate() -> list[tuple[str, float]]:
+def _series_attendance_rate(term_id=None) -> list[tuple[str, float]]:
     """Attendance rate (present + late) as a percentage, per month."""
     from apps.attendance.models import AttendanceRecord
 
     buckets: dict[str, dict[str, int]] = {}
-    for record_date, status in AttendanceRecord.objects.values_list("date", "status"):
+    for record_date, status in AttendanceRecord.objects.filter(
+        **_scope_term(term_id)
+    ).values_list("date", "status"):
         bucket = buckets.setdefault(
             record_date.strftime("%Y-%m"), {"present": 0, "late": 0, "absent": 0}
         )
@@ -545,12 +580,14 @@ def _series_attendance_rate() -> list[tuple[str, float]]:
     return series
 
 
-def _series_risk_alerts() -> list[tuple[str, float]]:
+def _series_risk_alerts(term_id=None) -> list[tuple[str, float]]:
     """Number of risk alerts opened per month."""
     from apps.guidance.models import RiskAlert
 
     buckets: dict[str, int] = {}
-    for created_at in RiskAlert.objects.values_list("created_at", flat=True):
+    for created_at in RiskAlert.objects.filter(
+        **_scope_term(term_id)
+    ).values_list("created_at", flat=True):
         month = created_at.strftime("%Y-%m")
         buckets[month] = buckets.get(month, 0) + 1
     return sorted((month, float(count)) for month, count in buckets.items())
@@ -563,7 +600,7 @@ _SERIES_BUILDERS = {
 }
 
 
-def forecast(metric: str, months: int) -> dict[str, Any]:
+def forecast(metric: str, months: int, term_id=None) -> dict[str, Any]:
     """
     Project `metric` `months` months ahead from its monthly series.
 
@@ -576,7 +613,7 @@ def forecast(metric: str, months: int) -> dict[str, Any]:
     if builder is None:
         raise ValueError(f"unknown forecast metric: {metric}")
 
-    series = builder()
+    series = builder(term_id)
     points = [value for _, value in series]
     coverage = {
         "points": len(points),

@@ -9,13 +9,17 @@ from apps.audit.hooks import audit_successful_login
 
 from .models import (
     AdminProfile,
+    AllowedUserRoster,
     ConsentRecord,
     FacultyProfile,
     GuidanceProfile,
     ParentInvitation,
+    ParentProfile,
     ParentStudentLink,
+    RoleAccessCode,
     User,
 )
+from .validators import validate_email_with_mx
 
 
 class AegisTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -84,11 +88,11 @@ class UserSerializer(serializers.ModelSerializer):
         model = User
         fields = (
             "id", "email", "username", "first_name", "last_name",
-            "role", "phone_number", "address", "is_active",
+            "role", "phone_number", "address", "is_active", "is_verified",
             "created_at", "updated_at",
         )
         read_only_fields = (
-            "id", "email", "role", "is_active", "created_at", "updated_at",
+            "id", "email", "role", "is_active", "is_verified", "created_at", "updated_at",
         )
 
 
@@ -259,6 +263,7 @@ class UserCreateSerializer(serializers.ModelSerializer):
                 # from the link the administrator's request triggers.
                 user.set_unusable_password()
                 user.must_change_password = True
+                user.is_verified = False
             user.save()
 
             if role == User.Role.FACULTY:
@@ -528,7 +533,7 @@ class ParentInvitationSerializer(serializers.Serializer):
     """
 
     full_name = serializers.CharField(max_length=150)
-    email = serializers.EmailField()
+    email = serializers.EmailField(validators=[validate_email_with_mx])
     relationship = serializers.ChoiceField(
         choices=[
             ("mother", "Mother"),
@@ -544,11 +549,89 @@ class ParentInvitationSerializer(serializers.Serializer):
 
 
 class ParentInvitationAcceptSerializer(serializers.Serializer):
-    """Redemption of a parent invitation."""
+    """
+    Redemption of a parent invitation.
+
+    ``password`` is required only when no account exists for the invited
+    address. An existing parent signs in and opens the same link; requiring a
+    password there would be a second credential for one account.
+    """
 
     token = serializers.CharField(write_only=True)
+    password = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, default=""
+    )
+    confirm_password = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, default=""
+    )
+
+    def validate(self, attrs):
+        password = attrs.get("password") or ""
+        confirm = attrs.get("confirm_password") or ""
+        if password or confirm:
+            if password != confirm:
+                raise serializers.ValidationError(
+                    {"confirm_password": "The two passwords do not match."}
+                )
+        return attrs
+
+    def validate_password(self, value):
+        if not value:
+            return value
+        if len(value) < 8:
+            raise serializers.ValidationError(
+                "Password must be at least 8 characters."
+            )
+        try:
+            validate_password(value)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(" ".join(exc.messages))
+        return value
+
+
+class RequestActivationOTPSerializer(serializers.Serializer):
+    """Ask for a six-digit code for a school-issued access code."""
+
+    email = serializers.EmailField()
+    full_name = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, default=""
+    )
+    access_code = serializers.CharField(max_length=64)
+    institutional_id = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, default=""
+    )
+
+    def validate_email(self, value):
+        return validate_email_with_mx(value)
+
+
+class VerifyActivationOTPSerializer(serializers.Serializer):
+    """Redeem the six-digit code and choose a password."""
+
+    email = serializers.EmailField()
+    otp = serializers.RegexField(r"^\d{6}$")
     password = serializers.CharField(write_only=True, min_length=8)
     confirm_password = serializers.CharField(write_only=True)
+    full_name = serializers.CharField(
+        max_length=150, required=False, allow_blank=True, default=""
+    )
+    institutional_id = serializers.CharField(
+        max_length=32, required=False, allow_blank=True, default=""
+    )
+    student_id = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, default=""
+    )
+    employee_id = serializers.CharField(
+        max_length=20, required=False, allow_blank=True, default=""
+    )
+    relationship = serializers.ChoiceField(
+        choices=ParentProfile.RelationshipType.choices,
+        required=False,
+        default=ParentProfile.RelationshipType.OTHER,
+    )
+
+    def validate_email(self, value):
+        return validate_email_with_mx(value)
 
     def validate(self, attrs):
         if attrs["password"] != attrs["confirm_password"]:
@@ -563,6 +646,82 @@ class ParentInvitationAcceptSerializer(serializers.Serializer):
         except DjangoValidationError as exc:
             raise serializers.ValidationError(" ".join(exc.messages))
         return value
+
+
+class RoleAccessCodeSerializer(serializers.ModelSerializer):
+    """An administrator-issued activation code and its usage."""
+
+    is_usable = serializers.BooleanField(read_only=True)
+    uses_left = serializers.IntegerField(read_only=True)
+    code = serializers.CharField(max_length=64, required=False)
+
+    class Meta:
+        model = RoleAccessCode
+        fields = (
+            "id",
+            "code",
+            "assigned_role",
+            "assigned_module",
+            "max_uses",
+            "used_count",
+            "expires_at",
+            "is_active",
+            "is_usable",
+            "uses_left",
+            "created_at",
+        )
+        read_only_fields = ("id", "used_count", "is_usable", "uses_left", "created_at")
+
+    def validate(self, attrs):
+        role = attrs.get("assigned_role", getattr(self.instance, "assigned_role", ""))
+        module = attrs.get(
+            "assigned_module", getattr(self.instance, "assigned_module", "")
+        )
+        if module and role and module != role:
+            raise serializers.ValidationError(
+                {"assigned_module": "The module must match the assigned role."}
+            )
+        if attrs.get("max_uses") is not None and attrs["max_uses"] < 1:
+            raise serializers.ValidationError(
+                {"max_uses": "A code must allow at least one use."}
+            )
+        return attrs
+
+    def create(self, validated_data):
+        if not validated_data.get("code"):
+            from .activation import generate_access_code
+
+            validated_data["code"] = generate_access_code()
+        validated_data["code"] = validated_data["code"].strip().upper()
+        return super().create(validated_data)
+
+
+class AllowedUserRosterSerializer(serializers.ModelSerializer):
+    """The optional master list checked during activation."""
+
+    claimed_by_email = serializers.CharField(
+        source="claimed_by.email", read_only=True, default=None
+    )
+
+    class Meta:
+        model = AllowedUserRoster
+        fields = (
+            "id",
+            "institutional_id",
+            "full_name",
+            "assigned_role",
+            "is_claimed",
+            "claimed_by_email",
+            "claimed_at",
+            "created_at",
+        )
+        read_only_fields = (
+            "id",
+            "is_claimed",
+            "claimed_by_email",
+            "claimed_at",
+            "created_at",
+        )
 
 
 class AdminParentInvitationSerializer(serializers.ModelSerializer):

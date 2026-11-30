@@ -60,6 +60,14 @@ class ImportJob(TimestampedModel):
     )
     file_type = models.CharField(max_length=10, choices=FileType.CHOICES)
     import_type = models.CharField(max_length=50, choices=ImportType.CHOICES)
+    term = models.ForeignKey(
+        "academics.AcademicTerm",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="import_jobs",
+        help_text="Term every row in this file is tagged with.",
+    )
     status = models.CharField(
         max_length=20,
         choices=JobStatus.CHOICES,

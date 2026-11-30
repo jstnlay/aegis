@@ -299,9 +299,16 @@ def integrate_risk_result(
     explanation["alert_decision"] = decision
     alert_factors = _alert_factors(prediction, decision)
 
+    # Every computation belongs to exactly one term: the student's current
+    # term when set, else the school's active term. Analytics filters on it.
+    from apps.academics.models import AcademicTerm
+
+    term = student_profile.term or AcademicTerm.get_active()
+
     # --- Always store RiskScore (history) ---
     risk_score_obj = RiskScore.objects.create(
         student=student_profile,
+        term=term,
         computation_status=computed_status,
         risk_score=stored_score,
         risk_level=current_level,
@@ -343,6 +350,8 @@ def integrate_risk_result(
         existing_alert.risk_level = current_level
         existing_alert.risk_score_ref = risk_score_obj
         existing_alert.risk_factors = alert_factors
+        if existing_alert.term_id is None:
+            existing_alert.term = term
         if existing_alert.status == "under_monitoring":
             # Keep as-is; recomputation doesn't auto-change status
             pass
@@ -364,6 +373,7 @@ def integrate_risk_result(
 
         alert = RiskAlert.objects.create(
             student=student_profile,
+            term=term,
             risk_level=current_level,
             risk_factors=alert_factors,
             source="decision_tree",

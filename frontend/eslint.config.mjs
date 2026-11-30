@@ -26,6 +26,7 @@ export default tseslint.config(
           allowExportNames: [
             "useAuth",
             "useFormField",
+            "useTermFilter",
             "buttonVariants",
             "badgeVariants",
           ],

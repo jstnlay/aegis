@@ -173,13 +173,19 @@ services:
 
       # Shared throttle cache and outgoing mail (see docs/backend/DEPLOYMENT.md).
       # REDIS_URL points at the Render Redis service; without it the rate limits
-      # are enforced per gunicorn worker. EMAIL_BACKEND selects the delivery
-      # path: the free compute plan blocks outbound SMTP, so a free-plan
-      # deployment sets one of the HTTP backends below. The SMTP EMAIL_* set is
-      # for a paid plan. Without EMAIL_BACKEND the service only prints mail to
-      # its logs and no invitation, reset or verification link is delivered.
-      # Declared without values so the required set is discoverable; the values
-      # live in the Render dashboard only.
+      # are enforced per gunicorn worker.
+      #
+      # EMAIL_BACKEND selects the delivery path. Unset, production defaults to
+      # core.email.BrevoEmailBackend, because the free compute plan blocks the
+      # outbound SMTP ports (25/465/587) and a send from a single verified email
+      # address needs no domain. Set one of the other HTTPS backends instead if
+      # the school prefers it:
+      #     core.email.ResendEmailBackend      (RESEND_API_KEY)
+      #     core.email.Smtp2GoEmailBackend     (SMTP2GO_API_KEY)
+      #     core.email.AppsScriptEmailBackend  (APPS_SCRIPT_EMAIL_URL)
+      # The SMTP EMAIL_HOST/EMAIL_PORT/... set is for a paid plan only.
+      # With no provider key the send fails fast and is logged; it never hangs
+      # a request on a dead SMTP port.
       - key: REDIS_URL
         sync: false
       - key: EMAIL_BACKEND
@@ -198,17 +204,28 @@ services:
         sync: false
       - key: DEFAULT_FROM_EMAIL
         sync: false
+      - key: EMAIL_MX_VALIDATION_ENABLED
+        sync: false
       # Key for the provider's HTTP API. The free compute plan blocks the
       # outbound SMTP ports, so mail goes over HTTPS through this key.
       - key: RESEND_API_KEY
         sync: false
       # Key for the other provider's HTTP API. Brevo sends from a verified
-      # email address, so it is the one that works without a domain.
+      # email address, so it is the one that works without a domain. This is
+      # the production default.
       - key: BREVO_API_KEY
         sync: false
       # Key for the third provider's HTTP API. Also accepts a single verified
       # email address as a sender.
       - key: SMTP2GO_API_KEY
+        sync: false
+      # Google Apps Script webhook. No third-party mail account or domain:
+      # the script sends from the school's own Gmail quota. Set
+      # EMAIL_BACKEND=core.email.AppsScriptEmailBackend to use it, and
+      # APPS_SCRIPT_EMAIL_SECRET to a shared value the script checks.
+      - key: APPS_SCRIPT_EMAIL_URL
+        sync: false
+      - key: APPS_SCRIPT_EMAIL_SECRET
         sync: false
 
       - key: JWT_ACCESS_LIFETIME_MINUTES
@@ -293,6 +310,12 @@ services:
     rootDir: cms
     buildCommand: npm ci && npm run build
     startCommand: npm run start
+    # `GET /health` answers `{"status":"ok"}` from a middleware registered
+    # first in config/middlewares.ts, before anything touches the database, so
+    # the probe is a true liveness check. An external uptime monitor can ping
+    # it every 10-14 minutes to keep the free instance from sleeping between
+    # requests: Render spins a free web service down after 15 minutes idle.
+    healthCheckPath: /health/
     autoDeploy: true
     envVars:
       - key: NODE_ENV

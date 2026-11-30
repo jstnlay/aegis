@@ -159,13 +159,16 @@ REST_FRAMEWORK["DEFAULT_RENDERER_CLASSES"] = [  # noqa: F405
     "rest_framework.renderers.JSONRenderer",
 ]
 
-# Email backend - SMTP is the default when the environment names no backend.
-# The provider account (host/port/user/password/TLS) comes from the environment
-# in base.py. A free-plan deployment must set EMAIL_BACKEND to one of
-# core.email.* instead: Render's free compute plan blocks outbound SMTP ports,
-# and forcing the SMTP backend here would make every attempt hang and fail.
+# Email backend - HTTPS is the default when the environment names no backend.
+# Render's free compute plan blocks outbound SMTP ports (25/465/587), so SMTP
+# is never a safe production default: every attempt hangs until the proxy
+# gives up. Brevo is the default because it sends from a single verified email
+# address, which a deployment without its own domain can still set up. A
+# deployment that prefers Resend, SMTP2GO or the Apps Script webhook sets
+# EMAIL_BACKEND explicitly. With no API key the send fails fast and is logged;
+# it never blocks the request on a dead port.
 EMAIL_BACKEND = _env_config(
-    "EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend"
+    "EMAIL_BACKEND", default="core.email.BrevoEmailBackend"
 )
 
 # ---------------------------------------------------------------------------

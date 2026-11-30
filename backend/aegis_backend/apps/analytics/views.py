@@ -5,6 +5,8 @@ Role-controlled aggregation endpoints. Admin gets
 aggregated/anonymized only (PH9.12).
 """
 
+from uuid import UUID
+
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -12,6 +14,17 @@ from rest_framework.views import APIView
 
 from core.permissions import IsAdminUser, IsStaffOrAdmin
 from apps.analytics import services
+
+
+def _term_id(request):
+    """Read `term_id`, dropping a malformed value instead of 500ing."""
+    raw = request.query_params.get("term_id")
+    if not raw:
+        return None
+    try:
+        return UUID(str(raw))
+    except (TypeError, ValueError):
+        return None
 
 
 class BaseAnalyticsView(APIView):
@@ -82,8 +95,11 @@ class StudentMetricsView(BaseAnalyticsView):
                         status=status.HTTP_403_FORBIDDEN,
                     )
 
-        metrics = services.student_academic_metrics(student)
-        attendance = services.student_attendance_summary(student)
+        term_id = _term_id(request)
+        metrics = services.student_academic_metrics(student, term_id=term_id)
+        attendance = services.student_attendance_summary(
+            student, term_id=term_id
+        )
         metrics["attendance"] = attendance
         return Response({"status": "ok", "data": metrics})
 
@@ -119,7 +135,9 @@ class SectionPerformanceView(StaffAnalyticsView):
                 )
 
         academic_year_id = request.query_params.get("academic_year")
-        result = services.section_performance(section, academic_year_id)
+        result = services.section_performance(
+            section, academic_year_id, term_id=_term_id(request)
+        )
         return Response({"status": "ok", "data": result})
 
 
@@ -127,7 +145,7 @@ class GradeLevelComparisonView(StaffAnalyticsView):
     """Comparing performance across grade levels (staff/admin)."""
 
     def get(self, request):
-        result = services.grade_level_comparison()
+        result = services.grade_level_comparison(term_id=_term_id(request))
         return Response({"status": "ok", "data": result})
 
 
@@ -216,7 +234,12 @@ class StudentAcademicTrendView(_StudentScopedAnalyticsView):
         if denial is not None:
             return denial
         return Response(
-            {"status": "ok", "data": services.student_period_trend(student)}
+            {
+                "status": "ok",
+                "data": services.student_period_trend(
+                    student, term_id=_term_id(request)
+                ),
+            }
         )
 
 
@@ -240,7 +263,10 @@ class StudentAttendanceTrendView(_StudentScopedAnalyticsView):
             {
                 "status": "ok",
                 "data": services.student_attendance_trend(
-                    student, from_date=from_date, to_date=to_date
+                    student,
+                    from_date=from_date,
+                    to_date=to_date,
+                    term_id=_term_id(request),
                 ),
             }
         )
@@ -281,7 +307,9 @@ class SchoolWideAcademicTrendView(StaffAnalyticsView):
         return Response(
             {
                 "status": "ok",
-                "data": services.school_wide_period_trend(academic_year_id),
+                "data": services.school_wide_period_trend(
+                    academic_year_id, term_id=_term_id(request)
+                ),
             }
         )
 
@@ -306,7 +334,9 @@ class SchoolWideAttendanceTrendView(APIView):
             {
                 "status": "ok",
                 "data": services.school_wide_attendance_trend(
-                    from_date=from_date, to_date=to_date
+                    from_date=from_date,
+                    to_date=to_date,
+                    term_id=_term_id(request),
                 ),
             }
         )
@@ -317,7 +347,9 @@ class SubjectTrendsView(StaffAnalyticsView):
 
     def get(self, request):
         academic_year_id = request.query_params.get("academic_year")
-        result = services.subject_trends(academic_year_id)
+        result = services.subject_trends(
+            academic_year_id, term_id=_term_id(request)
+        )
         return Response({"status": "ok", "data": result})
 
 
@@ -327,7 +359,7 @@ class SchoolWideAggregatesView(APIView):
     permission_classes = [IsAdminUser]
 
     def get(self, request):
-        result = services.school_wide_aggregates()
+        result = services.school_wide_aggregates(term_id=_term_id(request))
         return Response({"status": "ok", "data": result})
 
 
@@ -337,7 +369,7 @@ class RiskDistributionView(APIView):
     permission_classes = [IsAdminUser]
 
     def get(self, request):
-        result = services.risk_distribution()
+        result = services.risk_distribution(term_id=_term_id(request))
         return Response({"status": "ok", "data": result})
 
 
@@ -352,7 +384,9 @@ class LowPerformanceView(APIView):
             threshold = float(threshold)
         except (TypeError, ValueError):
             threshold = 75.0
-        result = services.low_performance_students(threshold=threshold)
+        result = services.low_performance_students(
+            threshold=threshold, term_id=_term_id(request)
+        )
         return Response({"status": "ok", "data": result})
 
 
@@ -403,5 +437,5 @@ class ForecastView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        result = services.forecast(metric, months)
+        result = services.forecast(metric, months, term_id=_term_id(request))
         return Response({"status": "ok", "data": result})

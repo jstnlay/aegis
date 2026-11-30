@@ -8,6 +8,7 @@ from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 
 from ..views import (
+    AcademicTermViewSet,
     AcademicYearViewSet,
     EnrollmentViewSet,
     GradeLevelViewSet,
@@ -22,6 +23,7 @@ from ..views import (
 )
 
 router = DefaultRouter()
+router.register("terms", AcademicTermViewSet, basename="academic-term")
 router.register("academic-years", AcademicYearViewSet, basename="academic-year")
 router.register("grade-levels", GradeLevelViewSet, basename="grade-level")
 router.register("sections", SectionViewSet, basename="section")

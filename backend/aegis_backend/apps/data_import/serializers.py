@@ -29,6 +29,7 @@ class ImportRecordSerializer(serializers.ModelSerializer):
 class ImportJobSerializer(serializers.ModelSerializer):
     uploaded_by = serializers.SerializerMethodField()
     file_name = serializers.CharField(source="file.name", read_only=True)
+    term_name = serializers.CharField(source="term.name", read_only=True, default=None)
     records = ImportRecordSerializer(many=True, read_only=True)
     record_summary = serializers.SerializerMethodField()
 
@@ -40,6 +41,8 @@ class ImportJobSerializer(serializers.ModelSerializer):
             "file_name",
             "file_type",
             "import_type",
+            "term",
+            "term_name",
             "status",
             "total_rows",
             "processed_rows",
@@ -85,6 +88,9 @@ class ImportJobCreateSerializer(serializers.Serializer):
     sheet = serializers.CharField(
         required=False, allow_blank=True, max_length=64
     )
+    #: The term this file belongs to. Omitted means the active term, so an
+    #: older client keeps working while a new one can import into history.
+    term_id = serializers.UUIDField(required=False, allow_null=True)
 
     def validate(self, attrs):
         user = self.context["request"].user
@@ -122,6 +128,7 @@ class ImportJobStatusSerializer(serializers.ModelSerializer):
 
     uploaded_by = serializers.SerializerMethodField()
     file_name = serializers.CharField(source="file.name", read_only=True)
+    term_name = serializers.CharField(source="term.name", read_only=True, default=None)
     record_summary = serializers.SerializerMethodField()
 
     class Meta:
@@ -131,6 +138,8 @@ class ImportJobStatusSerializer(serializers.ModelSerializer):
             "uploaded_by",
             "file_name",
             "import_type",
+            "term",
+            "term_name",
             "status",
             "total_rows",
             "processed_rows",
