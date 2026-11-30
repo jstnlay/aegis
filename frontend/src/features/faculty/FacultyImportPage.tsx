@@ -26,6 +26,7 @@ import {
   useFacultyImportJob,
   useFacultyImportJobs,
   type FacultyImportJob,
+  type FacultyImportType,
 } from "@/features/faculty/api"
 import { useProfileReferenceData } from "@/features/faculty/advisory-api"
 import { normalizeApiError } from "@/lib/error"
@@ -48,10 +49,9 @@ import {
  * - Exports: the three kinds in `ALL_FACULTY_EXPORT_TYPES` — the subject
  *   performance report, the attendance report, and the advisory class
  *   summary. The students roster stays admin-only.
- * - Each import option posts to its own batch-import alias
- *   (`/academics/grades/batch-import/`, `/attendance/records/batch-import/`),
- *   which pins `import_type` server-side. The server therefore cannot receive a
- *   grades file under the attendance type, whatever this form sends.
+ * - The type control offers exactly those two (plus detection, for a flat
+ *   file); the server enforces the same set, so a faculty upload of a
+ *   students or guidance file is refused however the form is filled.
  * - The list below is only this faculty's own uploads:
  *   `ImportJobViewSet.get_queryset` filters by `uploaded_by` for faculty.
  *
@@ -96,6 +96,9 @@ export function FacultyImportPage() {
   )
 }
 
+/** Sentinel for "let the server read the header row". */
+const AUTO_TYPE = "auto"
+
 function UploadCard({
   file,
   onFileChange,
@@ -104,6 +107,10 @@ function UploadCard({
   onFileChange: (file: File | null) => void
 }) {
   const createJob = useFacultyImportJob()
+  const [importType, setImportType] = useState<FacultyImportType | typeof AUTO_TYPE>(
+    AUTO_TYPE
+  )
+  const [sheet, setSheet] = useState("")
 
   return (
     <Card data-panel="upload">
@@ -115,37 +122,80 @@ function UploadCard({
           <span>Upload a file</span>
         </CardTitle>
         <CardDescription>
-          CSV, XLSX, or a filled DepEd XLSM form. The server reads the header
-          row to choose the import type, and detects the real file type from the
-          file&apos;s contents rather than its extension. A small file finishes
-          before you get the response; a large one keeps running in the
-          background and the history below refreshes itself until it is done.
+          CSV, XLSX, or a filled DepEd XLSM form. A flat file&apos;s type is read
+          from its header row. A DepEd form, or the school&apos;s Electronic
+          Class Record, carries several datasets in one workbook, so pick the one
+          this upload is. A small file finishes before you get the response; a
+          large one keeps running in the background and the history below
+          refreshes itself until it is done.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
         <form
-          className="flex flex-col gap-3 sm:flex-row sm:items-end"
+          className="space-y-3"
           onSubmit={(event) => {
             event.preventDefault()
             if (!file) return
-            createJob.mutate({ file })
+            createJob.mutate({
+              file,
+              importType: importType === AUTO_TYPE ? undefined : importType,
+              sheet,
+            })
           }}
         >
-          <div className="min-w-0 flex-1 space-y-1.5">
-            <Label htmlFor="faculty-import-file">File</Label>
-            <Input
-              id="faculty-import-file"
-              type="file"
-              accept=".csv,.xlsx,.xlsm"
-              onChange={(event) =>
-                onFileChange(event.target.files?.[0] ?? null)
-              }
-            />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="faculty-import-type">Import type</Label>
+              <Select
+                value={importType}
+                onValueChange={(value) =>
+                  setImportType(value as FacultyImportType | typeof AUTO_TYPE)
+                }
+              >
+                <SelectTrigger id="faculty-import-type">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={AUTO_TYPE}>Detect automatically</SelectItem>
+                  {FACULTY_IMPORT_TYPES.map((entry) => (
+                    <SelectItem key={entry.type} value={entry.type}>
+                      {entry.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* XLSX only. A DepEd form is recognised by its sheets and needs
+                no name; a flat workbook with a README or a second sheet does. */}
+            <div className="space-y-1.5">
+              <Label htmlFor="faculty-import-sheet">Sheet (XLSX only)</Label>
+              <Input
+                id="faculty-import-sheet"
+                placeholder="Leave blank unless the workbook has several"
+                value={sheet}
+                onChange={(event) => setSheet(event.target.value)}
+              />
+            </div>
           </div>
 
-          <Button type="submit" disabled={!file || createJob.isPending}>
-            {createJob.isPending ? "Processing…" : "Upload and import"}
-          </Button>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <Label htmlFor="faculty-import-file">File</Label>
+              <Input
+                id="faculty-import-file"
+                type="file"
+                accept=".csv,.xlsx,.xlsm"
+                onChange={(event) =>
+                  onFileChange(event.target.files?.[0] ?? null)
+                }
+              />
+            </div>
+
+            <Button type="submit" disabled={!file || createJob.isPending}>
+              {createJob.isPending ? "Processing…" : "Upload and import"}
+            </Button>
+          </div>
         </form>
 
         {createJob.isError ? (

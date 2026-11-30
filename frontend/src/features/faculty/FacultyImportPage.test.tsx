@@ -67,6 +67,12 @@ function itemContaining(text: string): HTMLElement {
   return item
 }
 
+/** Open a Radix select, the same way the other page suites do. */
+async function openSelect(trigger: HTMLElement) {
+  await waitFor(() => expect(trigger).toBeEnabled())
+  fireEvent.keyDown(trigger, { key: "ArrowDown" })
+}
+
 function exportError(
   status: number,
   code: string,
@@ -244,5 +250,29 @@ describe("FacultyImportPage upload", () => {
     // The term the header shows tags the job, so a Term 2 file lands in
     // Term 2 rather than the active term.
     expect(body.get("term_id")).toBe("term-2")
+  })
+
+  it("sends the chosen type for a multi-dataset DepEd workbook", async () => {
+    mockedPost.mockResolvedValue({
+      data: { id: "job-2", status: "completed" },
+    })
+    renderPage()
+
+    await openSelect(await screen.findByRole("combobox", { name: "Import type" }))
+    fireEvent.click(await screen.findByRole("option", { name: "Attendance" }))
+
+    const file = new File(["PK"], "attendance-sf2.xlsm", {
+      type: "application/vnd.ms-excel.sheet.macroEnabled.12",
+    })
+    fireEvent.change(screen.getByLabelText(/^file$/i), {
+      target: { files: [file] },
+    })
+    fireEvent.click(screen.getByRole("button", { name: /upload and import/i }))
+
+    await waitFor(() => expect(mockedPost).toHaveBeenCalledTimes(1))
+    const body = mockedPost.mock.calls[0]![1] as FormData
+    // A filled SF2 form has no header row the server can read, so the caller
+    // names the dataset it carries.
+    expect(body.get("import_type")).toBe("attendance")
   })
 })

@@ -85,17 +85,13 @@ const queryKeys = {
  * The two import types faculty may upload.
  *
  * `ALL_FACULTY_IMPORT_TYPES` in `apps/data_import/constants.py` is exactly
- * these two; `students` and `guidance_records` are admin-only. Each maps to the
- * batch-import alias that pins `import_type` server-side, so the faculty page
- * cannot post a file under the wrong type.
+ * these two; `students` and `guidance_records` are admin-only. The page offers
+ * only these two, and the server enforces the same set, so a faculty upload
+ * cannot be stored as a students or guidance import.
  */
 export const FACULTY_IMPORT_TYPES = [
-  { type: "grades", label: "Grades", path: "/academics/grades/batch-import/" },
-  {
-    type: "attendance",
-    label: "Attendance",
-    path: "/attendance/records/batch-import/",
-  },
+  { type: "grades", label: "Grades" },
+  { type: "attendance", label: "Attendance" },
 ] as const
 
 export type FacultyImportType = (typeof FACULTY_IMPORT_TYPES)[number]["type"]
@@ -141,13 +137,17 @@ export function useFacultyImportJobs() {
  *
  * A file small enough to finish inside the request resolves with a terminal
  * job; a larger one resolves with `pending`/`processing` and is finished by a
- * worker afterwards (the job list polls itself until then). It posts to the
- * batch-import alias rather than `/data-import/jobs/` so the server pins the
- * import type.
+ * worker afterwards (the job list polls itself until then).
  *
  * `sheet` optionally names the XLSX worksheet to import (its title, or its
  * 1-based position among the visible sheets), so a workbook that also carries
  * a README or a second dataset can still be uploaded.
+ *
+ * `importType` names the dataset when the file cannot say. Header-row detection
+ * reads a flat table, but a filled DepEd form (SF2/SF9) and the school's
+ * Electronic Class Record are multi-sheet: the ECR alone carries a roster, three
+ * term summaries and the remarks, so the caller picks which dataset this upload
+ * is. Omit it for a flat CSV/XLSX and the server detects the type.
  *
  * The selected academic term tags the job (`term_id`), the same way it does on
  * the admin page: a term file is imported into the term the header shows, not
@@ -160,14 +160,12 @@ export function useFacultyImportJob() {
   return useMutation<
     FacultyImportJob,
     Error,
-    { file: File; sheet?: string }
+    { file: File; importType?: FacultyImportType; sheet?: string }
   >({
-    mutationFn: async ({ file, sheet }) => {
-      // The generic job endpoint detects grades vs attendance from the
-      // header row, which is why the page no longer asks for a type. Faculty
-      // authority is enforced server-side after detection.
+    mutationFn: async ({ file, importType, sheet }) => {
       const body = new FormData()
       body.append("file", file)
+      if (importType) body.append("import_type", importType)
       if (sheet?.trim()) body.append("sheet", sheet.trim())
       if (termId) body.append("term_id", termId)
       const { data } = await apiClient.post<FacultyImportJob>(

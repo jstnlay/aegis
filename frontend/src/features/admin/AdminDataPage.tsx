@@ -33,6 +33,7 @@ import {
   type ExportKind,
   type ImportJobStatus,
   type ImportJobSummary,
+  type ImportType,
 } from "@/features/admin/api"
 import { normalizeApiError } from "@/lib/error"
 import type { ExportFormat, ExportSchema } from "@/lib/export"
@@ -58,6 +59,12 @@ import type { ExportFormat, ExportSchema } from "@/lib/export"
  * `GET /data-import/templates/{type}/`, so the header the tester downloads
  * is the header the importer validates — and it ships headers only, because
  * an example row would have to contain an invented `student_id` or `score`.
+ *
+ * The type control exists because header-row detection reads a flat table
+ * only: a filled DepEd form (SF2, SF9) and the school's Electronic Class
+ * Record are multi-sheet, and the ECR carries the roster and the term
+ * summaries in one workbook, so an upload of one has to say which dataset it
+ * is. "Detect automatically" is the default and is what a flat CSV/XLSX uses.
  *
  * Exports: GET endpoints returning a **file**, not a job list. They are a
  * download rather than a query, and each requires `?file_format` —
@@ -119,10 +126,17 @@ const PAGE_SIZE = 20
 /** Page sizes offered for the import history. */
 const PAGE_SIZE_OPTIONS = [20, 50, 100] as const
 
+/** Sentinel for "let the server read the header row". */
+const AUTO_TYPE = "auto"
+
 function ImportsCard() {
   const jobsQuery = useImportJobs()
   const createJob = useCreateImportJob()
   const [file, setFile] = useState<File | null>(null)
+  const [importType, setImportType] = useState<ImportType | typeof AUTO_TYPE>(
+    AUTO_TYPE
+  )
+  const [sheet, setSheet] = useState("")
   const [expanded, setExpanded] = useState<string | null>(null)
 
   /*
@@ -212,35 +226,83 @@ function ImportsCard() {
         <CardHeader>
           <CardTitle>Upload a file</CardTitle>
           <CardDescription>
-            CSV, XLSX, or a filled DepEd XLSM form. The server reads the header
-            row to choose the import type, and detects the real file type from
-            the file&apos;s contents rather than its extension. A small file
-            finishes before you get the response; a large one keeps running in
-            the background and this list refreshes itself until it is done.
+            CSV, XLSX, or a filled DepEd XLSM form. A flat file&apos;s type is
+            read from its header row. A DepEd form, or the school&apos;s
+            Electronic Class Record, carries several datasets in one workbook,
+            so pick the one this upload is. A small file finishes before you get
+            the response; a large one keeps running in the background and this
+            list refreshes itself until it is done.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
           <form
-            className="flex flex-col gap-3 sm:flex-row sm:items-end"
+            className="space-y-3"
             onSubmit={(event) => {
               event.preventDefault()
               if (!file) return
-              createJob.mutate({ file })
+              createJob.mutate({
+                file,
+                importType: importType === AUTO_TYPE ? undefined : importType,
+                sheet,
+              })
             }}
           >
-            <div className="min-w-0 flex-1 space-y-1.5">
-              <Label htmlFor="import-file">File</Label>
-              <Input
-                id="import-file"
-                type="file"
-                accept=".csv,.xlsx,.xlsm"
-                onChange={(event) => setFile(event.target.files?.[0] ?? null)}
-              />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="import-type">Import type</Label>
+                <Select
+                  value={importType}
+                  onValueChange={(value) =>
+                    setImportType(value as ImportType | typeof AUTO_TYPE)
+                  }
+                >
+                  <SelectTrigger id="import-type">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={AUTO_TYPE}>
+                      Detect automatically
+                    </SelectItem>
+                    {(Object.keys(IMPORT_TYPE_LABELS) as ImportType[]).map(
+                      (type) => (
+                        <SelectItem key={type} value={type}>
+                          {IMPORT_TYPE_LABELS[type]}
+                        </SelectItem>
+                      )
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* XLSX only. A DepEd form is recognised by its sheets and needs
+                  no name; a flat workbook with a README or a second sheet
+                  does. */}
+              <div className="space-y-1.5">
+                <Label htmlFor="import-sheet">Sheet (XLSX only)</Label>
+                <Input
+                  id="import-sheet"
+                  placeholder="Leave blank unless the workbook has several"
+                  value={sheet}
+                  onChange={(event) => setSheet(event.target.value)}
+                />
+              </div>
             </div>
 
-            <Button type="submit" disabled={!file || createJob.isPending}>
-              {createJob.isPending ? "Processing…" : "Upload and import"}
-            </Button>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <Label htmlFor="import-file">File</Label>
+                <Input
+                  id="import-file"
+                  type="file"
+                  accept=".csv,.xlsx,.xlsm"
+                  onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+                />
+              </div>
+
+              <Button type="submit" disabled={!file || createJob.isPending}>
+                {createJob.isPending ? "Processing…" : "Upload and import"}
+              </Button>
+            </div>
           </form>
 
           {createJob.isError ? (
