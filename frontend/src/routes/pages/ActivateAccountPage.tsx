@@ -214,12 +214,14 @@ export function ActivateAccountPage() {
                 label="Student number"
                 value={studentId}
                 onChange={setStudentId}
+                hint="Required for a Student code. The number your school issued to you."
               />
               <Field
                 id="activate-employee"
                 label="Employee ID"
                 value={employeeId}
                 onChange={setEmployeeId}
+                hint="Required for a Faculty or Guidance code."
               />
               <ChoiceField
                 id="activate-relationship"
