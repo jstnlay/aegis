@@ -80,7 +80,8 @@ attendance row only for a section the caller advises or teaches
 (`apps/data_import/importers/grades.py`, `attendance.py`). This is FR-012/FR-013
 inside the authorization boundary: a teacher must not be able to write a
 colleague's grades or another section's attendance, however valid the numbers
-are.
+are. The term is the one the header term selector shows, exactly as on the admin
+page, so a Term 2 file is imported into Term 2 rather than the active term.
 
 The consequence for **TC-FAC-13** and **TC-FAC-15** is that the whole-school
 files do not fully store for a faculty account:

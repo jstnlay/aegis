@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useTermFilter } from "@/features/terms/TermFilter"
 import { apiClient } from "@/lib/api"
 import { IMPORT_JOB_POLL_INTERVAL_MS, isImportJobLive } from "@/lib/importJobs"
 import { fetchAllPages } from "@/lib/pagination"
@@ -147,9 +148,15 @@ export function useFacultyImportJobs() {
  * `sheet` optionally names the XLSX worksheet to import (its title, or its
  * 1-based position among the visible sheets), so a workbook that also carries
  * a README or a second dataset can still be uploaded.
+ *
+ * The selected academic term tags the job (`term_id`), the same way it does on
+ * the admin page: a term file is imported into the term the header shows, not
+ * whichever term is active. Without it a Term 2 upload would be written to the
+ * active term.
  */
 export function useFacultyImportJob() {
   const queryClient = useQueryClient()
+  const { termId } = useTermFilter()
   return useMutation<
     FacultyImportJob,
     Error,
@@ -162,6 +169,7 @@ export function useFacultyImportJob() {
       const body = new FormData()
       body.append("file", file)
       if (sheet?.trim()) body.append("sheet", sheet.trim())
+      if (termId) body.append("term_id", termId)
       const { data } = await apiClient.post<FacultyImportJob>(
         "/data-import/jobs/",
         body,

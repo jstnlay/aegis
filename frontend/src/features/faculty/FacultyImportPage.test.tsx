@@ -32,6 +32,20 @@ vi.mock("@/lib/pagination", () => ({
   fetchAllPages: vi.fn(),
 }))
 
+/*
+ * The selected academic term tags the upload. Pinned to one non-active term so
+ * the request body can be checked without the provider's own term query.
+ */
+vi.mock("@/features/terms/TermFilter", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/terms/TermFilter")>()),
+  useTermFilter: () => ({
+    terms: [],
+    termId: "term-2",
+    setTermId: () => undefined,
+    isLoading: false,
+  }),
+}))
+
 const mockedGet = vi.mocked(apiClient.get)
 const mockedPost = vi.mocked(apiClient.post)
 const mockedFetchAllPages = vi.mocked(fetchAllPages)
@@ -227,5 +241,8 @@ describe("FacultyImportPage upload", () => {
     // import_type and no worksheet name.
     expect(body.get("import_type")).toBeNull()
     expect(body.get("sheet")).toBeNull()
+    // The term the header shows tags the job, so a Term 2 file lands in
+    // Term 2 rather than the active term.
+    expect(body.get("term_id")).toBe("term-2")
   })
 })

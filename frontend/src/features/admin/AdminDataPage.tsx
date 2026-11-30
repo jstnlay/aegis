@@ -212,11 +212,11 @@ function ImportsCard() {
         <CardHeader>
           <CardTitle>Upload a file</CardTitle>
           <CardDescription>
-            CSV or XLSX. The server reads the header row to choose the import
-            type, and detects the real file type from the file&apos;s contents
-            rather than its extension. A small file finishes before you get the
-            response; a large one keeps running in the background and this list
-            refreshes itself until it is done.
+            CSV, XLSX, or a filled DepEd XLSM form. The server reads the header
+            row to choose the import type, and detects the real file type from
+            the file&apos;s contents rather than its extension. A small file
+            finishes before you get the response; a large one keeps running in
+            the background and this list refreshes itself until it is done.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -233,7 +233,7 @@ function ImportsCard() {
               <Input
                 id="import-file"
                 type="file"
-                accept=".csv,.xlsx"
+                accept=".csv,.xlsx,.xlsm"
                 onChange={(event) => setFile(event.target.files?.[0] ?? null)}
               />
             </div>
