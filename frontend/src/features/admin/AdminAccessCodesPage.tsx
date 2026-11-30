@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { Check, Copy } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -62,7 +63,12 @@ export function AdminAccessCodesPage() {
       key: "code",
       header: "Code",
       cell: (code) => (
-        <span className="font-mono text-sm whitespace-nowrap">{code.code}</span>
+        <div className="flex items-center gap-1">
+          <span className="font-mono text-sm whitespace-nowrap">
+            {code.code}
+          </span>
+          <CopyCodeButton code={code.code} />
+        </div>
       ),
     },
     {
@@ -166,6 +172,38 @@ export function AdminAccessCodesPage() {
 
       <RosterCard />
     </div>
+  )
+}
+
+/**
+ * Copy a code to the clipboard. The code is a credential the administrator
+ * has to hand to a person, so retyping it is the only thing this saves.
+ */
+function CopyCodeButton({ code }: { code: string }) {
+  const [copied, setCopied] = useState(false)
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="sm"
+      aria-label={`Copy access code ${code}`}
+      onClick={() => {
+        const written = navigator.clipboard?.writeText(code)
+        if (!written) return
+        void written.then(() => {
+          setCopied(true)
+          window.setTimeout(() => setCopied(false), 2000)
+        })
+      }}
+    >
+      {copied ? (
+        <Check aria-hidden="true" className="size-4" />
+      ) : (
+        <Copy aria-hidden="true" className="size-4" />
+      )}
+      {copied ? "Copied" : "Copy"}
+    </Button>
   )
 }
 
