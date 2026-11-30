@@ -31,6 +31,7 @@ import {
   useBulkEmailSetPasswordLinks,
   useCreateRoleAccessCode,
   useEnrollments,
+  useFacultyProfiles,
   useRevokeRoleAccessCode,
   useRoleAccessCodes,
   type RoleAccessCode,
@@ -388,6 +389,9 @@ function NewAccessCodeDialog() {
   // The imported roster, so a student code can name a learner instead of a
   // typed LRN. Staff still type their own employee id: it is not in the roster.
   const enrollments = useEnrollments()
+  // The staff roster, for the same reason: a code's member number is the
+  // employee id, and that is a field the school already keeps on the profile.
+  const faculty = useFacultyProfiles()
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(EMPTY_CODE_FORM)
 
@@ -409,6 +413,13 @@ function NewAccessCodeDialog() {
     .map((entry) => ({
       value: entry.student_id,
       label: `${entry.student_name} — ${entry.section_name} (${entry.student_id})`,
+    }))
+
+  const facultyOptions = (faculty.data ?? [])
+    .filter((entry) => entry.employee_id)
+    .map((entry) => ({
+      value: entry.employee_id,
+      label: `${entry.name} (${entry.employee_id})`,
     }))
 
   return (
@@ -475,6 +486,19 @@ function NewAccessCodeDialog() {
                 required
                 emptyLabel="No imported students yet. Import the roster first."
                 hint="Pick the learner; the code carries their LRN. Give this code only to them."
+              />
+            ) : form.assigned_role === "faculty" ? (
+              <ChoiceField
+                label="Faculty member"
+                id="new-code-member-number"
+                value={form.member_number}
+                onChange={(value) =>
+                  setForm({ ...form, member_number: value })
+                }
+                options={facultyOptions}
+                required
+                emptyLabel="No faculty accounts yet. Add the staff member first."
+                hint="Pick the staff member; the code carries their employee ID. Give this code only to them."
               />
             ) : (
               <Field

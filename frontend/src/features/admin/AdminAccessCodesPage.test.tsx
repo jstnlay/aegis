@@ -12,7 +12,7 @@ import { AdminAccessCodesPage } from "./AdminAccessCodesPage"
  * own employee id, which is not in the roster).
  */
 
-const { ROSTER } = vi.hoisted(() => ({
+const { ROSTER, FACULTY } = vi.hoisted(() => ({
   ROSTER: [
     {
       id: "en-1",
@@ -39,6 +39,10 @@ const { ROSTER } = vi.hoisted(() => ({
       is_active: true,
     },
   ],
+  FACULTY: [
+    { id: "fp-1", name: "Gerald Gutierrez", employee_id: "CLT-F001" },
+    { id: "fp-2", name: "Cirila Cuevas", employee_id: "CLT-F002" },
+  ],
 }))
 
 vi.mock("@/lib/api", () => ({
@@ -64,6 +68,11 @@ vi.mock("@/features/admin/api", async (importOriginal) => {
     }),
     useEnrollments: () => ({
       list: { data: ROSTER, isLoading: false, isError: false },
+    }),
+    useFacultyProfiles: () => ({
+      data: FACULTY,
+      isLoading: false,
+      isError: false,
     }),
     useCreateRoleAccessCode: () => ({
       mutate: vi.fn(),
@@ -131,14 +140,36 @@ describe("AdminAccessCodesPage student picker", () => {
     ).toBeInTheDocument()
   })
 
-  it("keeps a typed employee id for a staff code", async () => {
+  it("offers the faculty roster, name and employee ID", async () => {
     renderPage()
 
     fireEvent.click(screen.getByRole("button", { name: "New code" }))
     const role = await screen.findByRole("combobox", { name: "Role" })
     await openSelect(role)
+    fireEvent.click(await screen.findByRole("option", { name: "Faculty" }))
+
+    const picker = await screen.findByRole("combobox", {
+      name: "Faculty member",
+    })
+    await openSelect(picker)
+
+    expect(
+      await screen.findByRole("option", { name: /Gerald Gutierrez \(CLT-F001\)/ })
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("option", { name: /Cirila Cuevas \(CLT-F002\)/ })
+    ).toBeInTheDocument()
+  })
+
+  it("keeps a typed employee id where no roster exists", async () => {
+    renderPage()
+
+    fireEvent.click(screen.getByRole("button", { name: "New code" }))
+    const role = await screen.findByRole("combobox", { name: "Role" })
+    await openSelect(role)
+    // Guidance has no list endpoint, so its employee id stays typed.
     fireEvent.click(
-      await screen.findByRole("option", { name: "Faculty" })
+      await screen.findByRole("option", { name: "Guidance Counselor" })
     )
 
     const idField = await screen.findByRole("textbox", { name: "Employee ID" })
