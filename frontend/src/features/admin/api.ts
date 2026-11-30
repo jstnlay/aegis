@@ -1592,7 +1592,7 @@ export interface AdminParentInvitation {
   full_name: string
   email: string
   relationship: string
-  status: "pending" | "approved" | "accepted" | "rejected" | "expired"
+  status: "pending" | "approved" | "accepted" | "rejected" | "expired" | "revoked"
   student_name: string | null
   student_code: string | null
   nominated_by_name: string | null

@@ -70,4 +70,19 @@ describe("AcceptInvitationPage", () => {
       screen.queryByRole("button", { name: "Create my account" })
     ).not.toBeInTheDocument()
   })
+
+  it("lets the parent reveal the password they typed", () => {
+    renderPage()
+
+    const password = screen.getByLabelText("Password")
+    expect(password).toHaveAttribute("type", "password")
+
+    // Two password fields, so two toggles; the first is the password field's.
+    const showPassword = screen.getAllByRole("button", {
+      name: "Show password",
+    })[0]!
+    fireEvent.click(showPassword)
+
+    expect(password).toHaveAttribute("type", "text")
+  })
 })

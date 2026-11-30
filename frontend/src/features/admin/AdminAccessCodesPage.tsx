@@ -377,10 +377,8 @@ const ROLES_NEEDING_MEMBER_NUMBER: readonly UserRole[] = [
 ]
 
 const EMPTY_CODE_FORM = {
-  code: "",
   assigned_role: "student" as UserRole,
   member_number: "",
-  max_uses: "1",
   expires_at: "",
 }
 
@@ -389,16 +387,11 @@ function NewAccessCodeDialog() {
   const [open, setOpen] = useState(false)
   const [form, setForm] = useState(EMPTY_CODE_FORM)
 
-  const maxUses = Number.parseInt(form.max_uses, 10)
   const needsMemberNumber = ROLES_NEEDING_MEMBER_NUMBER.includes(
     form.assigned_role
   )
   const memberNumber = form.member_number.trim()
-  const canSubmit =
-    Number.isInteger(maxUses) &&
-    maxUses >= 1 &&
-    (!needsMemberNumber || memberNumber.length > 0) &&
-    (memberNumber.length === 0 || maxUses === 1)
+  const canSubmit = !needsMemberNumber || memberNumber.length > 0
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -411,8 +404,8 @@ function NewAccessCodeDialog() {
           <DialogDescription>
             The role below decides where the person lands after activating. A
             student or staff code also carries the school's own number for that
-            person, so they never type it. Leave the code blank to have the
-            server generate one.
+            person, so they never type it. One code admits one person; the code
+            itself is generated for you.
           </DialogDescription>
         </DialogHeader>
 
@@ -423,10 +416,11 @@ function NewAccessCodeDialog() {
             if (!canSubmit) return
             create.mutate(
               {
-                ...(form.code.trim() ? { code: form.code.trim() } : {}),
                 assigned_role: form.assigned_role,
                 ...(memberNumber ? { member_number: memberNumber } : {}),
-                max_uses: maxUses,
+                // One code, one person: the code is single-use and generated
+                // server-side, so neither is a field on this form.
+                max_uses: 1,
                 expires_at: form.expires_at || null,
               },
               {
@@ -442,17 +436,9 @@ function NewAccessCodeDialog() {
             label="Role"
             id="new-code-role"
             value={form.assigned_role}
-            onChange={(value) => {
-              const role = value as UserRole
-              setForm({
-                ...form,
-                assigned_role: role,
-                // A code that names one person admits exactly that person.
-                ...(ROLES_NEEDING_MEMBER_NUMBER.includes(role)
-                  ? { max_uses: "1" }
-                  : {}),
-              })
-            }}
+            onChange={(value) =>
+              setForm({ ...form, assigned_role: value as UserRole })
+            }
             options={USER_ROLES.map((role) => ({
               value: role,
               label: USER_ROLE_LABELS[role],
@@ -473,32 +459,12 @@ function NewAccessCodeDialog() {
             />
           ) : null}
           <Field
-            label="Maximum uses"
-            id="new-code-max-uses"
-            type="number"
-            value={form.max_uses}
-            onChange={(value) => setForm({ ...form, max_uses: value })}
-            hint={
-              needsMemberNumber
-                ? "One code, one person: this must stay 1."
-                : "How many people may activate with this one code."
-            }
-            required
-          />
-          <Field
             label="Expires on"
             id="new-code-expires"
             type="date"
             value={form.expires_at}
             onChange={(value) => setForm({ ...form, expires_at: value })}
             hint="Optional. Leave blank for a code that never expires."
-          />
-          <Field
-            label="Code"
-            id="new-code-value"
-            value={form.code}
-            onChange={(value) => setForm({ ...form, code: value })}
-            hint="Optional. Leave blank to generate one."
           />
 
           {create.isError ? (

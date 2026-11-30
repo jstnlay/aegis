@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/select"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PasswordInput } from "@/components/ui/password-input"
 import { cn } from "@/lib/utils"
 
 /**
@@ -149,6 +150,8 @@ export function Field({
 }: FieldProps) {
   const errorId = `${id}-error`
   const hintId = hint ? `${id}-hint` : undefined
+  // A password field always offers the reveal; every other type is a plain input.
+  const Control = type === "password" ? PasswordInput : Input
 
   return (
     // PH11.11: `min-w-0` on the wrapper.
@@ -169,7 +172,7 @@ export function Field({
     // This removes the mechanism by construction instead of asserting an outcome.
     <div className={cn("min-w-0 space-y-1.5", className)}>
       <FieldLabel label={label} required={required} htmlFor={id} />
-      <Input
+      <Control
         id={id}
         type={type}
         value={value}

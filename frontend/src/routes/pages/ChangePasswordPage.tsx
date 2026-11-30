@@ -20,7 +20,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
+import { PasswordInput } from "@/components/ui/password-input"
 import { useAuth } from "@/features/auth/AuthContext"
 import { normalizeApiError } from "@/lib/error"
 
@@ -183,7 +183,7 @@ export function ChangePasswordPage() {
                   <FormItem>
                     <FormLabel>Current password</FormLabel>
                     <FormControl>
-                      <Input
+                      <PasswordInput
                         {...field}
                         type="password"
                         autoComplete="current-password"
@@ -202,7 +202,7 @@ export function ChangePasswordPage() {
                   <FormItem>
                     <FormLabel>New password</FormLabel>
                     <FormControl>
-                      <Input
+                      <PasswordInput
                         {...field}
                         type="password"
                         autoComplete="new-password"
@@ -221,7 +221,7 @@ export function ChangePasswordPage() {
                   <FormItem>
                     <FormLabel>Confirm new password</FormLabel>
                     <FormControl>
-                      <Input
+                      <PasswordInput
                         {...field}
                         type="password"
                         autoComplete="new-password"

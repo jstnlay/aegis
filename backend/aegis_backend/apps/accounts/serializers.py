@@ -50,6 +50,19 @@ class AegisTokenObtainPairSerializer(TokenObtainPairSerializer):
     carried by the token itself, so it cannot be changed after the fact.
     """
 
+    # SimpleJWT's own wording ("No active account found with the given
+    # credentials") reads as "there is no such account", which sends a person
+    # hunting for a registration that does not exist when the real cause is a
+    # mistyped address or password. Say what the reader can act on instead.
+    # Kept deliberately non-specific about which half is wrong, and whether the
+    # address exists at all: naming the field would let a stranger probe for
+    # valid accounts. A deactivated account reaches the same line on purpose.
+    default_error_messages = {
+        "no_active_account": (
+            "Incorrect email or password. Check both and try again."
+        ),
+    }
+
     remember_me = serializers.BooleanField(required=False, default=False)
 
     @property

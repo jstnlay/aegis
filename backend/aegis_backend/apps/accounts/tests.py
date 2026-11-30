@@ -778,6 +778,20 @@ class SEC002AuthThrottlingTest(TestCase):
         fourth = self._login("wrong-password")
         self.assertEqual(fourth.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
 
+    def test_bad_credentials_read_as_email_or_password_not_missing_account(self):
+        """A wrong password must not be reported as a missing account.
+
+        The stock SimpleJWT wording ("No active account found...") sends a
+        person hunting for a registration that does not exist.
+        """
+        response = self._login("wrong-password")
+
+        self.assertEqual(response.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(
+            response.data["error"]["message"],
+            "Incorrect email or password. Check both and try again.",
+        )
+
     def test_throttled_login_returns_rate_limit_code_and_retry_after(self):
         for _ in range(3):
             self._login("wrong-password")
@@ -2962,6 +2976,60 @@ class ParentInvitationTest(TestCase):
         )
 
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def _nominate(self):
+        from apps.accounts.models import ParentInvitation
+
+        self.client.post(
+            self.create_url,
+            {
+                "full_name": "Maria Cruz",
+                "email": "maria@example.com",
+                "relationship": "mother",
+            },
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {self._student_token()}",
+        )
+        return ParentInvitation.objects.get()
+
+    def test_rejecting_a_pending_nomination_closes_it_as_rejected(self):
+        from apps.accounts.models import ParentInvitation
+
+        invitation = self._nominate()
+
+        response = self.client.post(
+            f"{self.admin_list_url}{invitation.pk}/reject/",
+            {"note": ""},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {self._admin_token()}",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, ParentInvitation.Status.REJECTED)
+
+    def test_revoking_an_issued_invitation_marks_it_revoked(self):
+        """Once the link is out, closing it is a revoke, not a reject."""
+        from apps.accounts.models import ParentInvitation
+
+        invitation = self._nominate()
+        self.client.post(
+            f"{self.admin_list_url}{invitation.pk}/approve/",
+            {},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {self._admin_token()}",
+        )
+
+        response = self.client.post(
+            f"{self.admin_list_url}{invitation.pk}/reject/",
+            {"note": ""},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {self._admin_token()}",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        invitation.refresh_from_db()
+        self.assertEqual(invitation.status, ParentInvitation.Status.REVOKED)
 
 
 class StaffSetPasswordLinkTest(TestCase):

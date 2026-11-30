@@ -20,7 +20,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form"
-import { Input } from "@/components/ui/input"
+import { PasswordInput } from "@/components/ui/password-input"
 import { acceptParentInvitationRequest } from "@/features/auth/api"
 import { normalizeApiError } from "@/lib/error"
 
@@ -180,7 +180,7 @@ export function AcceptInvitationPage() {
                     <FormItem>
                       <FormLabel>Password</FormLabel>
                       <FormControl>
-                        <Input
+                        <PasswordInput
                           {...field}
                           type="password"
                           autoComplete="new-password"
@@ -199,7 +199,7 @@ export function AcceptInvitationPage() {
                     <FormItem>
                       <FormLabel>Confirm password</FormLabel>
                       <FormControl>
-                        <Input
+                        <PasswordInput
                           {...field}
                           type="password"
                           autoComplete="new-password"

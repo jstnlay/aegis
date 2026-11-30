@@ -236,8 +236,20 @@ def approve_invitation(
 def reject_invitation(
     invitation: ParentInvitation, *, reviewer: User, note: str = ""
 ) -> ParentInvitation:
-    """Close a nomination without issuing anything."""
-    invitation.status = ParentInvitation.Status.REJECTED
+    """
+    Close a nomination without issuing anything.
+
+    A nomination that was never issued is *rejected*. One the school already
+    approved and emailed is *revoked* -- the link the parent holds stops
+    working -- so the record says which half of the pair happened. Either way
+    the child may be nominated again.
+    """
+    issued = invitation.status == ParentInvitation.Status.APPROVED
+    invitation.status = (
+        ParentInvitation.Status.REVOKED
+        if issued
+        else ParentInvitation.Status.REJECTED
+    )
     invitation.reviewed_at = timezone.now()
     invitation.review_note = note
     invitation.save(

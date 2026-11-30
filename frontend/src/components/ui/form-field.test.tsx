@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest"
 
 import { ChoiceField, Field } from "@/components/ui/form-field"
@@ -100,6 +100,21 @@ describe("Field", () => {
       screen.getByText("Up to 80 characters.").id
     )
     expect(input).not.toHaveAttribute("aria-invalid")
+  })
+
+  it("offers a reveal on a password field and keeps it masked until asked", () => {
+    render(<Field {...base} id="new-password" label="Password" type="password" />)
+
+    const input = screen.getByLabelText(/^Password$/)
+    // A mistyped character is invisible until sign-in fails, so the field must
+    // start masked but let the writer check what they typed.
+    expect(input).toHaveAttribute("type", "password")
+
+    fireEvent.click(screen.getByRole("button", { name: "Show password" }))
+    expect(input).toHaveAttribute("type", "text")
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide password" }))
+    expect(input).toHaveAttribute("type", "password")
   })
 })
 

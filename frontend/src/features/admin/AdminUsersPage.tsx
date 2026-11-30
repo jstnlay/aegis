@@ -42,6 +42,7 @@ import {
   useDeleteUser,
   useRejectParentInvitation,
   useUpdateUser,
+  type AdminParentInvitation,
   type AdminUser,
   type UpdateUserPayload,
   type UserRole,
@@ -261,7 +262,6 @@ export function AdminUsersPage() {
 function PendingParentInvitationsCard() {
   const invitations = useAdminParentInvitations("pending")
   const approve = useApproveParentInvitation()
-  const reject = useRejectParentInvitation()
 
   const rows = invitations.data ?? []
   const error = invitations.isError
@@ -318,28 +318,87 @@ function PendingParentInvitationsCard() {
                 <Button
                   size="sm"
                   disabled={
-                    approve.isPending ||
-                    reject.isPending ||
-                    invitation.status !== "pending"
+                    approve.isPending || invitation.status !== "pending"
                   }
                   onClick={() => approve.mutate({ id: invitation.id })}
                 >
                   Approve
                 </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={approve.isPending || reject.isPending}
-                  onClick={() => reject.mutate({ id: invitation.id })}
-                >
-                  Reject
-                </Button>
+                <CloseInvitationButton invitation={invitation} />
               </div>
             </li>
           ))}
         </ul>
       </CardContent>
     </Card>
+  )
+}
+
+/**
+ * Close a nomination, confirmed first.
+ *
+ * While the request is still pending this is a *reject*: nothing has been
+ * issued and the school declines the nomination. Once the school has approved
+ * it, the invitation link is already in the parent's inbox, so closing it is a
+ * *revoke* — the link stops working. Both are destructive and a single stray
+ * click used to send either straight through, so both take the same
+ * confirm-before-you-act step the account Delete button takes. An invitation
+ * that is accepted or already closed has nothing left to close, so no action
+ * is offered.
+ */
+function CloseInvitationButton({
+  invitation,
+}: {
+  invitation: AdminParentInvitation
+}) {
+  const close = useRejectParentInvitation()
+  const [open, setOpen] = useState(false)
+
+  const revoking = invitation.status === "approved"
+  if (invitation.status !== "pending" && !revoking) return null
+
+  const action = revoking ? "Revoke" : "Reject"
+
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        className="text-destructive hover:text-destructive"
+        onClick={() => {
+          close.reset()
+          setOpen(true)
+        }}
+      >
+        {action}
+      </Button>
+      <ConfirmDialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) setOpen(false)
+        }}
+        title={
+          revoking ? "Revoke this invitation?" : "Reject this nomination?"
+        }
+        description={
+          revoking
+            ? `The invitation link already emailed to ${invitation.email} stops working immediately. The student can nominate them again.`
+            : `${invitation.full_name} will not receive an invitation, and the request is closed for good. The student can nominate them again later.`
+        }
+        confirmLabel={action}
+        pending={close.isPending}
+        onConfirm={() =>
+          close.mutate(
+            { id: invitation.id },
+            { onSuccess: () => setOpen(false) }
+          )
+        }
+      />
+      {close.isError ? (
+        <ErrorNote message={normalizeApiError(close.error).message} />
+      ) : null}
+    </>
   )
 }
 
