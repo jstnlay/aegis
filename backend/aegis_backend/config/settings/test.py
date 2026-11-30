@@ -96,6 +96,7 @@ REST_FRAMEWORK = {
         "parent_invitation": "1000000/min",
         "activation": "1000000/min",
         "activation_verify": "1000000/min",
+        "bulk_onboarding": "1000000/min",
         "health": "1000000/min",
     },
 }

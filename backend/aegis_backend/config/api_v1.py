@@ -7,6 +7,8 @@ All versioned endpoints are routed through here.
 from django.urls import path, include
 
 from apps.accounts.views import (
+    BulkStudentCodeDownloadView,
+    BulkStudentInviteEmailView,
     ParentAcceptInviteView,
     RoleAccessCodeDetailView,
     RoleAccessCodeListCreateView,
@@ -41,6 +43,18 @@ urlpatterns = [
         "admin/role-access-codes/<uuid:pk>/revoke/",
         RoleAccessCodeRevokeView.as_view(),
         name="admin-role-access-code-revoke",
+    ),
+    # Bulk onboarding for a term's imported students: mail the set-password
+    # link, or hand out one code per student as a downloadable file.
+    path(
+        "admin/student-invites/email/",
+        BulkStudentInviteEmailView.as_view(),
+        name="admin-student-invite-email",
+    ),
+    path(
+        "admin/student-invites/codes/",
+        BulkStudentCodeDownloadView.as_view(),
+        name="admin-student-invite-codes",
     ),
     # Parent invitations: the student issues one directly; the parent accepts
     # at the path the email names.

@@ -1,5 +1,7 @@
 import logging
+from uuid import UUID
 
+from django.http import HttpResponse
 from django.utils import timezone
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
@@ -18,6 +20,7 @@ from core.permissions import IsAdminUser, IsStudentUser
 from core.throttling import (
     ActivationRateThrottle,
     ActivationVerifyRateThrottle,
+    BulkOnboardingRateThrottle,
     LoginRateThrottle,
     ParentInvitationRateThrottle,
     PasswordChangeRateThrottle,
@@ -30,6 +33,11 @@ from .activation import (
     ActivationError,
     issue_activation_otp,
     verify_activation_otp,
+)
+from .bulk_onboarding import (
+    CODE_EXPORT_COLUMNS,
+    email_set_password_links,
+    issue_bulk_codes,
 )
 from .models import (
     ConsentRecord,
@@ -831,6 +839,114 @@ class RoleAccessCodeRevokeView(APIView):
         code.is_active = False
         code.save(update_fields=["is_active", "updated_at"])
         return Response({"detail": "Access code revoked."})
+
+
+def _requested_term_id(value):
+    """
+    The term filter from a request body, as a UUID or None.
+
+    A malformed value is treated as absent rather than allowed to reach the
+    queryset as an invalid UUID, which would answer 500 where the caller meant
+    "no term filter".
+    """
+    if not value:
+        return None
+    try:
+        return UUID(str(value))
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
+class BulkStudentInviteEmailView(APIView):
+    """
+    POST /api/v1/admin/student-invites/email/
+
+    Mail a one-time set-password link to the next batch of a term's imported
+    students who never finished onboarding. Administrator only.
+    """
+
+    permission_classes = [IsAdminUser]
+    throttle_classes = [BulkOnboardingRateThrottle]
+
+    def post(self, request):
+        summary = email_set_password_links(
+            _requested_term_id(request.data.get("term_id"))
+        )
+        return Response(
+            {
+                "detail": (
+                    f"Sent {summary['sent']} set-password "
+                    f"{'link' if summary['sent'] == 1 else 'links'}."
+                ),
+                **summary,
+            }
+        )
+
+
+class BulkStudentCodeDownloadView(APIView):
+    """
+    POST /api/v1/admin/student-invites/codes/?file_format=csv|xlsx|pdf
+
+    Mint (or reuse) one activation code per not-yet-onboarded student of a
+    term, then return the handout as a file. Administrator only.
+    """
+
+    permission_classes = [IsAdminUser]
+    throttle_classes = [BulkOnboardingRateThrottle]
+
+    def post(self, request):
+        # Imported here rather than at module scope: accounts is a lower-level
+        # app than data_import, and only this one view needs the renderers.
+        from apps.data_import.constants import ExportFormat
+        from apps.data_import.exports import (
+            build_content_disposition,
+            render_csv,
+            render_pdf,
+            render_xlsx,
+            safe_export_filename,
+        )
+
+        file_format = (
+            request.query_params.get("file_format") or "xlsx"
+        ).lower()
+        if file_format not in ExportFormat.ALL:
+            return Response(
+                {
+                    "detail": (
+                        "Unsupported file format. Use 'csv', 'xlsx' or 'pdf'."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        rows = issue_bulk_codes(
+            _requested_term_id(request.data.get("term_id"))
+        )
+        if not rows:
+            return Response(
+                {"detail": "No students are waiting to be onboarded."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        render = {
+            ExportFormat.CSV: render_csv,
+            ExportFormat.XLSX: render_xlsx,
+            ExportFormat.PDF: render_pdf,
+        }[file_format]
+        payload = render("student_codes", rows, columns=CODE_EXPORT_COLUMNS)
+
+        content_type = (
+            "text/csv; charset=utf-8"
+            if file_format == ExportFormat.CSV
+            else "application/pdf"
+            if file_format == ExportFormat.PDF
+            else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        )
+        response = HttpResponse(payload, content_type=content_type)
+        response["Content-Disposition"] = build_content_disposition(
+            safe_export_filename("student_codes", file_format)
+        )
+        return response
 
 
 class StudentInviteParentView(APIView):

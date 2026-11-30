@@ -1,8 +1,8 @@
 """
 Closed, role-based account activation.
 
-There is no public registration. A person creates an account only in one of
-two ways:
+There is no public registration. A person gets an account only in one of two
+ways:
 
 1. an administrator provisions it and the person redeems a set-password link
    (``password_reset.py``), or
@@ -10,9 +10,15 @@ two ways:
    six-digit one-time code to their email, then verifies it and chooses a
    password here.
 
-The role and module are properties of the access code, never of the request
-payload. That is what keeps a self-service activation from choosing its own
-privilege.
+The role, the module and the school's own number for the person are properties
+of the access code, never of the request payload. That is what keeps a
+self-service activation from choosing its own privilege.
+
+An imported student already has an account with a password nobody knows, so a
+code for them cannot create a second account. It *claims* the one that exists
+instead -- but only when that account was school-provisioned and never finished
+onboarding, and the code carries that same person's own number. A code is safe
+to hand to one student because it can only ever reach that student's account.
 """
 
 import hashlib
@@ -73,6 +79,42 @@ def _six_digits() -> str:
     return f"{secrets.randbelow(1_000_000):06d}"
 
 
+def _role_member_id(user: User, role: str) -> str | None:
+    """The school's own number for ``user`` in ``role``, or None."""
+    try:
+        if role == User.Role.STUDENT:
+            return user.student_profile.student_id
+        if role == User.Role.FACULTY:
+            return user.faculty_profile.employee_id
+        if role == User.Role.GUIDANCE:
+            return user.guidance_profile.employee_id
+    except Exception:
+        return None
+    return None
+
+
+def _is_claimable(user: User, code: RoleAccessCode) -> bool:
+    """
+    Whether ``code`` may take over an account that already exists.
+
+    Only a school-provisioned account whose onboarding was never finished
+    (``must_change_password`` still set) qualifies, and only when the code
+    carries that same person's own number. So a code handed to one student
+    cannot reach a different student's account, and an account the person has
+    already made their own is never taken over.
+    """
+    if not user.is_active or not user.must_change_password:
+        return False
+    if user.role != code.assigned_role:
+        return False
+    number = (code.member_number or "").strip()
+    if not number:
+        return False
+    own = _role_member_id(user, code.assigned_role)
+    return bool(own) and own.strip().casefold() == number.casefold()
+
+
+
 def issue_activation_otp(
     *,
     email: str,
@@ -93,7 +135,8 @@ def issue_activation_otp(
     )
     if code is None or not code.is_usable:
         return None
-    if User.objects.filter(email__iexact=email).exists():
+    existing = User.objects.filter(email__iexact=email).first()
+    if existing is not None and not _is_claimable(existing, code):
         return None
 
     now = timezone.now()
@@ -129,6 +172,7 @@ def verify_activation_otp(
     """
     email = email.strip().lower()
     now = timezone.now()
+    claimed = False
 
     with transaction.atomic():
         record = (
@@ -155,76 +199,105 @@ def verify_activation_otp(
         )
         if not code.is_usable:
             return None
-        # Re-check under the lock: two OTPs for the same address may race, and
-        # the loser must not create a second account for one email.
-        if User.objects.filter(email__iexact=email).exists():
-            return None
 
         role = code.assigned_role
-        resolved_full_name = (full_name or record.full_name).strip()
-        first_name, last_name = _split_name(resolved_full_name)
 
-        # The school's own number for this person rides on the code, so the
-        # person activating never types it and it cannot drift from the
-        # school's record.
-        employee_id = student_id = ""
-        if role in (User.Role.FACULTY, User.Role.GUIDANCE):
-            employee_id = code.member_number.strip()
-            if not employee_id:
-                raise ActivationError(
-                    "This code is missing the employee ID it must carry."
-                )
-            model = (
-                FacultyProfile
-                if role == User.Role.FACULTY
-                else GuidanceProfile
-            )
-            if model.objects.filter(employee_id__iexact=employee_id).exists():
-                raise ActivationError("That employee ID is already in use.")
-
-        if role == User.Role.STUDENT:
-            student_id = code.member_number.strip()
-            if not student_id:
-                raise ActivationError(
-                    "This code is missing the student number it must carry."
-                )
-            if StudentProfile.objects.filter(
-                student_id__iexact=student_id
-            ).exists():
-                raise ActivationError("That student number is already in use.")
-
-        user = User(
-            email=email,
-            username="",
-            first_name=first_name,
-            last_name=last_name,
-            role=role,
-            is_active=True,
-            is_verified=True,
-            must_change_password=False,
+        # Re-check under the lock: two OTPs for the same address may race, and
+        # the loser must not create a second account for one email. A
+        # school-provisioned account that never finished onboarding is the one
+        # case where the address may already exist; it is claimed, not
+        # duplicated, and only by the code carrying that person's own number.
+        existing = (
+            User.objects.select_for_update().filter(email__iexact=email).first()
         )
-        user.set_password(password)
-        user.save()
+        if existing is not None:
+            if not _is_claimable(existing, code):
+                return None
+            user = existing
+            claimed = True
+            user.set_password(password)
+            user.is_verified = True
+            user.must_change_password = False
+            user.save(
+                update_fields=[
+                    "password",
+                    "is_verified",
+                    "must_change_password",
+                    "updated_at",
+                ]
+            )
+        else:
+            resolved_full_name = (full_name or record.full_name).strip()
+            first_name, last_name = _split_name(resolved_full_name)
 
-        if role == User.Role.FACULTY:
-            FacultyProfile.objects.create(user=user, employee_id=employee_id)
-        elif role == User.Role.GUIDANCE:
-            GuidanceProfile.objects.create(user=user, employee_id=employee_id)
-        elif role == User.Role.ADMIN:
-            AdminProfile.objects.create(user=user)
-        elif role == User.Role.STUDENT:
-            StudentProfile.objects.create(
-                user=user,
-                student_id=student_id,
-                enrollment_date=timezone.localdate(),
+            # The school's own number for this person rides on the code, so
+            # the person activating never types it and it cannot drift from
+            # the school's record.
+            employee_id = student_id = ""
+            if role in (User.Role.FACULTY, User.Role.GUIDANCE):
+                employee_id = code.member_number.strip()
+                if not employee_id:
+                    raise ActivationError(
+                        "This code is missing the employee ID it must carry."
+                    )
+                model = (
+                    FacultyProfile
+                    if role == User.Role.FACULTY
+                    else GuidanceProfile
+                )
+                if model.objects.filter(
+                    employee_id__iexact=employee_id
+                ).exists():
+                    raise ActivationError("That employee ID is already in use.")
+
+            if role == User.Role.STUDENT:
+                student_id = code.member_number.strip()
+                if not student_id:
+                    raise ActivationError(
+                        "This code is missing the student number it must carry."
+                    )
+                if StudentProfile.objects.filter(
+                    student_id__iexact=student_id
+                ).exists():
+                    raise ActivationError(
+                        "That student number is already in use."
+                    )
+
+            user = User(
+                email=email,
+                username="",
+                first_name=first_name,
+                last_name=last_name,
+                role=role,
+                is_active=True,
+                is_verified=True,
+                must_change_password=False,
             )
-        elif role == User.Role.PARENT:
-            # The relationship to the child is not knowable here; the
-            # invitation flow sets it on the link that actually names a child.
-            ParentProfile.objects.create(
-                user=user,
-                relationship_to_student=ParentProfile.RelationshipType.OTHER,
-            )
+            user.set_password(password)
+            user.save()
+
+            if role == User.Role.FACULTY:
+                FacultyProfile.objects.create(user=user, employee_id=employee_id)
+            elif role == User.Role.GUIDANCE:
+                GuidanceProfile.objects.create(
+                    user=user, employee_id=employee_id
+                )
+            elif role == User.Role.ADMIN:
+                AdminProfile.objects.create(user=user)
+            elif role == User.Role.STUDENT:
+                StudentProfile.objects.create(
+                    user=user,
+                    student_id=student_id,
+                    enrollment_date=timezone.localdate(),
+                )
+            elif role == User.Role.PARENT:
+                # The relationship to the child is not knowable here; the
+                # invitation flow sets it on the link that actually names a
+                # child.
+                ParentProfile.objects.create(
+                    user=user,
+                    relationship_to_student=ParentProfile.RelationshipType.OTHER,
+                )
 
         code.used_count = F("used_count") + 1
         code.save(update_fields=["used_count", "updated_at"])
@@ -233,7 +306,10 @@ def verify_activation_otp(
         record.save(update_fields=["used_at", "updated_at"])
 
     try:
-        record_audit(action="create", instance=user, user=user)
+        if claimed:
+            record_audit(action="update", new_instance=user, user=user)
+        else:
+            record_audit(action="create", instance=user, user=user)
     except Exception:
         logger.exception("ACTIVATION audit record failed (account still created)")
 

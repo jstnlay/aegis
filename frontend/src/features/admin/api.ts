@@ -1652,7 +1652,7 @@ export function useRejectParentInvitation() {
 }
 
 /* ========================================================================== */
-/* §8 Closed registration: role access codes and the optional roster          */
+/* §8 Closed registration: role access codes and bulk onboarding              */
 /* ========================================================================== */
 
 /**
@@ -1736,4 +1736,72 @@ export function useRevokeRoleAccessCode() {
       })
     },
   })
+}
+
+/**
+ * Bulk onboarding for a term's imported students.
+ *
+ * A student import creates an account per row with a password nobody knows, so
+ * an imported student cannot sign in until they set their own. Sending the
+ * set-password link one student at a time does not scale to a class, so these
+ * two calls act on the whole cohort of not-yet-onboarded students:
+ *
+ * - mail every one of them the one-time set-password link, or
+ * - mint one activation code per student, carrying their LRN, to hand out.
+ *
+ * `POST /admin/student-invites/email/` and `POST /admin/student-invites/codes/`,
+ * administrator-only.
+ */
+export interface BulkInviteSummary {
+  detail: string
+  sent: number
+  failed: number
+  /** Students still waiting for a later batch (the server mails 50 at a time). */
+  remaining: number
+}
+
+export function useBulkEmailSetPasswordLinks() {
+  return useMutation<BulkInviteSummary, Error, { term_id?: string }>({
+    mutationFn: async (payload) => {
+      const { data } = await apiClient.post<BulkInviteSummary>(
+        "/admin/student-invites/email/",
+        payload
+      )
+      return data
+    },
+  })
+}
+
+/**
+ * Download one activation code per not-yet-onboarded student, as a file.
+ *
+ * The codes are minted (or reused) server-side and returned as the download,
+ * so this is a POST whose response is a file rather than a resource. An empty
+ * cohort answers 400 with a message, which the shared blob-error hydration
+ * turns back into a readable detail.
+ */
+export async function downloadBulkStudentCodes(
+  format: "csv" | "xlsx" | "pdf",
+  termId?: string
+): Promise<void> {
+  const response = await apiClient.post(
+    "/admin/student-invites/codes/",
+    termId ? { term_id: termId } : {},
+    { params: { file_format: format }, responseType: "blob" }
+  )
+
+  const filename =
+    filenameFromDisposition(response.headers["content-disposition"]) ??
+    `aegis-student-codes.${format}`
+  const blobUrl = URL.createObjectURL(response.data as Blob)
+  try {
+    const anchor = document.createElement("a")
+    anchor.href = blobUrl
+    anchor.download = filename
+    document.body.appendChild(anchor)
+    anchor.click()
+    anchor.remove()
+  } finally {
+    URL.revokeObjectURL(blobUrl)
+  }
 }

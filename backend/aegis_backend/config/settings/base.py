@@ -412,6 +412,10 @@ REST_FRAMEWORK = {
         # itself allows.
         "activation": "5/min",
         "activation_verify": "10/min",
+        # Bulk onboarding for a term's imported students. One run mails a
+        # batch of set-password links or mints a cohort of access codes, so
+        # the cap bounds how much school mail one client can set off.
+        "bulk_onboarding": "5/min",
     },
     "EXCEPTION_HANDLER": "core.exceptions.custom_exception_handler",
 }

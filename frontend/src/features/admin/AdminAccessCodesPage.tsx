@@ -27,12 +27,15 @@ import { ErrorNote } from "@/components/feedback/Feedback"
 import {
   USER_ROLES,
   USER_ROLE_LABELS,
+  downloadBulkStudentCodes,
+  useBulkEmailSetPasswordLinks,
   useCreateRoleAccessCode,
   useRevokeRoleAccessCode,
   useRoleAccessCodes,
   type RoleAccessCode,
   type UserRole,
 } from "@/features/admin/api"
+import { useTerms } from "@/features/terms/api"
 import { normalizeApiError } from "@/lib/error"
 
 /**
@@ -165,7 +168,129 @@ export function AdminAccessCodesPage() {
           />
         </CardContent>
       </Card>
+
+      <BulkOnboardingCard />
     </div>
+  )
+}
+
+/**
+ * Bulk onboarding for a term's imported students.
+ *
+ * A student import creates an account per row with a password nobody knows, so
+ * an imported student cannot sign in until they set their own. This reaches the
+ * whole cohort at once: mail the set-password link, or download one access code
+ * per student to hand out.
+ */
+const ALL_TERMS = "all"
+
+function BulkOnboardingCard() {
+  const termsQuery = useTerms()
+  const terms = termsQuery.data ?? []
+  const email = useBulkEmailSetPasswordLinks()
+
+  const [termId, setTermId] = useState(ALL_TERMS)
+  const [format, setFormat] = useState<"csv" | "xlsx" | "pdf">("xlsx")
+  const [downloading, setDownloading] = useState(false)
+  const [downloadError, setDownloadError] = useState<string | null>(null)
+
+  const scope = termId === ALL_TERMS ? undefined : termId
+  const termOptions = [
+    { value: ALL_TERMS, label: "All terms" },
+    ...terms.map((term) => ({
+      value: term.id,
+      label: `${term.name} (${term.academic_year})${term.is_active ? " — active" : ""}`,
+    })),
+  ]
+
+  async function onDownload() {
+    setDownloadError(null)
+    setDownloading(true)
+    try {
+      await downloadBulkStudentCodes(format, scope)
+    } catch (caught) {
+      setDownloadError(normalizeApiError(caught).message)
+    } finally {
+      setDownloading(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Bulk onboarding</CardTitle>
+        <CardDescription>
+          For a term&apos;s imported students: their accounts already exist but
+          nobody knows the password, so they cannot sign in yet. One run reaches
+          the whole cohort.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        <ChoiceField
+          label="Term"
+          id="bulk-onboarding-term"
+          value={termId}
+          onChange={setTermId}
+          options={termOptions}
+          hint="Every student who still needs onboarding, or just one term's."
+        />
+
+        <div className="space-y-2">
+          <Button
+            onClick={() => email.mutate({ term_id: scope })}
+            disabled={email.isPending}
+          >
+            {email.isPending ? "Sending…" : "Email set-password links"}
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Sends the same one-time 24-hour link Admin → Users sends. Runs in
+            batches; follow the count and press again if some are still waiting.
+          </p>
+          {email.isSuccess ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {email.data.detail}
+              {email.data.remaining > 0
+                ? ` ${email.data.remaining} still waiting — run it again for the next batch.`
+                : " Nobody is left waiting."}
+              {email.data.failed > 0
+                ? ` ${email.data.failed} could not be sent.`
+                : ""}
+            </p>
+          ) : null}
+          {email.isError ? (
+            <ErrorNote message={normalizeApiError(email.error).message} />
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-end gap-3">
+          <ChoiceField
+            label="File format"
+            id="bulk-onboarding-format"
+            value={format}
+            onChange={(value) => setFormat(value as "csv" | "xlsx" | "pdf")}
+            options={[
+              { value: "xlsx", label: "Excel (.xlsx)" },
+              { value: "csv", label: "CSV" },
+              { value: "pdf", label: "PDF" },
+            ]}
+            className="w-56"
+          />
+          <Button
+            variant="outline"
+            onClick={onDownload}
+            disabled={downloading}
+          >
+            {downloading ? "Preparing…" : "Download codes"}
+          </Button>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          One code per student, carrying their LRN, for students with no working
+          email address — hand out the slip; they activate at /activate with
+          their own email. Running it again reuses the same codes.
+        </p>
+        {downloadError ? <ErrorNote message={downloadError} /> : null}
+      </CardContent>
+    </Card>
   )
 }
 

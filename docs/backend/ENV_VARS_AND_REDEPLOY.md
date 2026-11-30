@@ -79,6 +79,24 @@ The person then opens the frontend **Sign in** page → **Activate your account*
 them, and a password. The role, the module and the person's school number all
 come from the code.
 
+### Onboarding an imported class
+
+A student import creates one account per row with a password nobody knows, so an
+imported student cannot sign in until they set their own. **Admin → Access
+Codes → Bulk onboarding** does that for the whole cohort:
+
+- **Email set-password links** mails the same one-time 24-hour link Admin →
+  Users sends, to every student who has not finished onboarding. It runs in
+  batches of 50 and reports how many are still waiting; run it again for the
+  next batch. A student who still holds a live link is skipped.
+- **Download codes** mints (or reuses) one code per student, carrying their LRN,
+  and returns it as **Excel, CSV or PDF**. Hand the slip to a student with no
+  working email address; they activate at `/activate` with their own email. The
+  code claims that student's existing account — it cannot reach any other.
+
+Both honour the **Term** selector: pick one term, or "All terms" for everyone
+still waiting.
+
 ---
 
 ## 3. Keep the CMS awake (optional, free plan)

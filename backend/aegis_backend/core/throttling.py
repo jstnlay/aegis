@@ -231,3 +231,22 @@ class ParentInvitationRateThrottle(ClientIdentMixin, SimpleRateThrottle):
             "scope": self.scope,
             "ident": self.get_ident(request),
         }
+
+
+class BulkOnboardingRateThrottle(ClientIdentMixin, SimpleRateThrottle):
+    """
+    Per-client-IP cap on bulk-onboarding runs (scope: "bulk_onboarding").
+
+    One run mails a batch of students or mints a cohort of codes, so the cap
+    bounds how often an administrator can set that off, and therefore how much
+    mail the school's provider can be made to send.
+    """
+
+    scope = "bulk_onboarding"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": self.get_ident(request),
+        }
+
