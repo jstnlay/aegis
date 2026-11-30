@@ -453,6 +453,10 @@ function ClassSummaryCard() {
     [rosterQuery.data, attendanceByStudent, gradesByStudent]
   )
 
+  // The class list is however many learners the adviser is responsible for, so
+  // it is paged rather than left to grow into one long scroll.
+  const { pageRows, pagination, setPageSize } = useDataTablePagination(rows, 10)
+
   const loading =
     rosterQuery.isLoading || attendanceQuery.isLoading || gradesQuery.isLoading
   const error =
@@ -551,7 +555,10 @@ function ClassSummaryCard() {
         <DataTable
           caption="Advisory class summary: attendance records and grade averages per student"
           columns={columns}
-          rows={rows}
+          rows={pageRows}
+          pagination={pagination}
+          pageSizeOptions={[10, 20, 50]}
+          onPageSizeChange={setPageSize}
           rowKey={(row) => row.key}
           isLoading={loading}
           error={error ? normalizeApiError(error).message : null}

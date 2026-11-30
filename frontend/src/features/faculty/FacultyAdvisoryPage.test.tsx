@@ -566,6 +566,41 @@ describe("FacultyAdvisoryPage class summary (TC-FAC-17)", () => {
     expect(screen.getByText("90.00%")).toBeInTheDocument()
   })
 
+  it("pages the summary instead of one long scroll", async () => {
+    const many = Array.from({ length: 12 }, (_value, index) => ({
+      ...roster[0],
+      id: `en-${index + 1}`,
+      student: `sp-${index + 1}`,
+      student_name: `Learner ${String(index + 1).padStart(2, "0")}`,
+      student_id: `S-20${index + 1}`,
+    }))
+    mockedFetchAllPages.mockImplementation(async (url: string) => {
+      if (url === "/academics/enrollments/") {
+        return { count: many.length, results: many }
+      }
+      return { count: 0, results: [] }
+    })
+    // Not `renderLoadedPage`: with twelve rows there is more than one
+    // "Manage profile" button, and that helper's single-element query throws.
+    renderPage()
+
+    const summary = await screen.findByRole("table", {
+      name: /Advisory class summary/i,
+    })
+    // Twelve learners, ten to a page: the last two wait for page 2.
+    expect(await within(summary).findByText("Learner 10")).toBeInTheDocument()
+    expect(
+      within(summary).queryByText("Learner 11")
+    ).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }))
+
+    expect(within(summary).getByText("Learner 11")).toBeInTheDocument()
+    expect(
+      within(summary).queryByText("Learner 01")
+    ).not.toBeInTheDocument()
+  })
+
   it("downloads the same summary through the export endpoint", async () => {
     mockedGet.mockImplementation(async (url: string) => {
       if (url === "/data-import/exports/advisory/") {
