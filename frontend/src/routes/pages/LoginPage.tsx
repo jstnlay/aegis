@@ -406,6 +406,21 @@ export function LoginPage() {
                     "Sign in"
                   )}
                 </Button>
+
+                {/*
+                  Closed registration: an account exists only after the school
+                  issues an access code. Without this link the only way to the
+                  activation page is to know its URL, which nobody does.
+                */}
+                <p className="text-center text-sm text-muted-foreground">
+                  Have an access code?{" "}
+                  <Link
+                    to="/activate"
+                    className="underline underline-offset-4 transition-colors hover:text-foreground"
+                  >
+                    Activate your account
+                  </Link>
+                </p>
               </form>
             </Form>
             <div className="school-login-support">
