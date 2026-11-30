@@ -67,9 +67,17 @@ python manage.py createsuperuser   # or reuse the provisioned QA administrator
 
 After that, every further account is issued from inside the app:
 
-- **Admin → Access Codes**: issue a code for one role (and module), see usage, revoke it.
+- **Admin → Access Codes**: issue a code for one role (and module). A student or
+  staff code also carries the school's own number for that person (the student's
+  LRN, or an employee ID), so the person never types it. Give the code to that
+  person only: it admits exactly one account. See usage and revoke it here too.
 - **Admin → Terms**: create a term; the first term is active automatically.
 - **Admin → Users**: provision an account directly (it gets a set-password link by email).
+
+The person then opens the frontend **Sign in** page → **Activate your account**
+(`/activate`) and enters their email, the code, the six-digit code mailed to
+them, and a password. The role, the module and the person's school number all
+come from the code.
 
 ---
 
@@ -103,8 +111,8 @@ warm on its own; a second always-on ticker would push a free workspace past its
    Script) or `EMAIL_MX_VALIDATION_ENABLED=false` (only if MX lookups misbehave).
 5. Save. Render redeploys on the environment change; the build runs
    `pip install && python manage.py migrate && provision_qa_accounts`, so the
-   new `AcademicTerm`, `RoleAccessCode`, `ActivationOTP`, `AllowedUserRoster`
-   and term columns are created automatically.
+   new `AcademicTerm`, `RoleAccessCode`, `ActivationOTP` and term columns are
+   created automatically.
 
 ### 4b. Render — CMS (`aegis-cms`)
 

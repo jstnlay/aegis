@@ -7,8 +7,6 @@ All versioned endpoints are routed through here.
 from django.urls import path, include
 
 from apps.accounts.views import (
-    AllowedUserRosterDetailView,
-    AllowedUserRosterListCreateView,
     ParentAcceptInviteView,
     RoleAccessCodeDetailView,
     RoleAccessCodeListCreateView,
@@ -43,16 +41,6 @@ urlpatterns = [
         "admin/role-access-codes/<uuid:pk>/revoke/",
         RoleAccessCodeRevokeView.as_view(),
         name="admin-role-access-code-revoke",
-    ),
-    path(
-        "admin/allowed-users/",
-        AllowedUserRosterListCreateView.as_view(),
-        name="admin-allowed-user-list",
-    ),
-    path(
-        "admin/allowed-users/<uuid:pk>/",
-        AllowedUserRosterDetailView.as_view(),
-        name="admin-allowed-user-detail",
     ),
     # Parent invitations: the student issues one directly; the parent accepts
     # at the path the email names.

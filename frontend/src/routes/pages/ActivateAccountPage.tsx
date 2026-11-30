@@ -9,19 +9,12 @@ import {
   CardDescription,
   CardHeader,
 } from "@/components/ui/card"
-import { ChoiceField, Field } from "@/components/ui/form-field"
+import { Field } from "@/components/ui/form-field"
 import {
   requestActivationOtpRequest,
   verifyActivationOtpRequest,
 } from "@/features/auth/api"
 import { normalizeApiError } from "@/lib/error"
-
-const RELATIONSHIPS = [
-  { value: "mother", label: "Mother" },
-  { value: "father", label: "Father" },
-  { value: "guardian", label: "Guardian" },
-  { value: "other", label: "Other" },
-] as const
 
 /**
  * Closed, role-based account activation (no public registration).
@@ -29,21 +22,18 @@ const RELATIONSHIPS = [
  * AEGIS has no open sign-up. A person creates an account only when the school
  * has issued them an access code, or when an administrator provisioned the
  * account directly. This page is the first path: the applicant proves control
- * of their email with a six-digit code, then chooses a password. The role and
- * module come from the access code, never from this form.
+ * of their email with a six-digit code, then chooses a password. The role, the
+ * module and the school's own number for the person all come from the access
+ * code, never from this form.
  */
 export function ActivateAccountPage() {
   const [step, setStep] = useState<"request" | "verify">("request")
   const [email, setEmail] = useState("")
   const [accessCode, setAccessCode] = useState("")
   const [fullName, setFullName] = useState("")
-  const [institutionalId, setInstitutionalId] = useState("")
   const [otp, setOtp] = useState("")
   const [password, setPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
-  const [studentId, setStudentId] = useState("")
-  const [employeeId, setEmployeeId] = useState("")
-  const [relationship, setRelationship] = useState("other")
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [doneEmail, setDoneEmail] = useState<string | null>(null)
@@ -57,7 +47,6 @@ export function ActivateAccountPage() {
         email,
         full_name: fullName,
         access_code: accessCode,
-        institutional_id: institutionalId,
       })
       setStep("verify")
     } catch (caught) {
@@ -84,10 +73,6 @@ export function ActivateAccountPage() {
         password,
         confirm_password: confirmPassword,
         full_name: fullName,
-        institutional_id: institutionalId,
-        student_id: studentId,
-        employee_id: employeeId,
-        relationship,
       })
       setDoneEmail(result.email)
     } catch (caught) {
@@ -156,13 +141,6 @@ export function ActivateAccountPage() {
             onChange={setAccessCode}
             required
           />
-          <Field
-            id="activate-institutional"
-            label="Institutional ID"
-            value={institutionalId}
-            onChange={setInstitutionalId}
-            hint="Only if your school listed you on a roster."
-          />
           <Button type="submit" className="w-full" disabled={busy}>
             {busy ? (
               <Loader2 className="size-4 animate-spin" aria-hidden="true" />
@@ -199,39 +177,10 @@ export function ActivateAccountPage() {
           />
 
           {/*
-            One of these applies, depending on the role the access code
-            carries. The server reads the role from the code and ignores the
-            fields that do not belong to it, so leaving the others blank is
-            correct — not an incomplete form.
+            No student number, employee ID or relationship is asked for here:
+            the access code carries the school's own number for this person,
+            so there is nothing for them to type or get wrong.
           */}
-          <details className="rounded-sm border border-border px-3 py-2">
-            <summary className="cursor-pointer text-sm font-medium">
-              Student or staff details
-            </summary>
-            <div className="mt-3 space-y-4">
-              <Field
-                id="activate-student"
-                label="Student number"
-                value={studentId}
-                onChange={setStudentId}
-                hint="Required for a Student code. The number your school issued to you."
-              />
-              <Field
-                id="activate-employee"
-                label="Employee ID"
-                value={employeeId}
-                onChange={setEmployeeId}
-                hint="Required for a Faculty or Guidance code."
-              />
-              <ChoiceField
-                id="activate-relationship"
-                label="Relationship to student"
-                value={relationship}
-                onChange={setRelationship}
-                options={RELATIONSHIPS}
-              />
-            </div>
-          </details>
 
           <Button type="submit" className="w-full" disabled={busy}>
             {busy ? (

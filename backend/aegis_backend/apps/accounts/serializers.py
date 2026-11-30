@@ -9,7 +9,6 @@ from apps.audit.hooks import audit_successful_login
 
 from .models import (
     AdminProfile,
-    AllowedUserRoster,
     ConsentRecord,
     FacultyProfile,
     GuidanceProfile,
@@ -597,9 +596,6 @@ class RequestActivationOTPSerializer(serializers.Serializer):
         max_length=150, required=False, allow_blank=True, default=""
     )
     access_code = serializers.CharField(max_length=64)
-    institutional_id = serializers.CharField(
-        max_length=32, required=False, allow_blank=True, default=""
-    )
 
     def validate_email(self, value):
         return validate_email_with_mx(value)
@@ -614,20 +610,6 @@ class VerifyActivationOTPSerializer(serializers.Serializer):
     confirm_password = serializers.CharField(write_only=True)
     full_name = serializers.CharField(
         max_length=150, required=False, allow_blank=True, default=""
-    )
-    institutional_id = serializers.CharField(
-        max_length=32, required=False, allow_blank=True, default=""
-    )
-    student_id = serializers.CharField(
-        max_length=20, required=False, allow_blank=True, default=""
-    )
-    employee_id = serializers.CharField(
-        max_length=20, required=False, allow_blank=True, default=""
-    )
-    relationship = serializers.ChoiceField(
-        choices=ParentProfile.RelationshipType.choices,
-        required=False,
-        default=ParentProfile.RelationshipType.OTHER,
     )
 
     def validate_email(self, value):
@@ -648,6 +630,15 @@ class VerifyActivationOTPSerializer(serializers.Serializer):
         return value
 
 
+#: Roles whose account cannot exist without the school's own number for the
+#: person. The code carries it, so activation never asks for it.
+_ROLES_NEEDING_MEMBER_NUMBER = (
+    User.Role.STUDENT,
+    User.Role.FACULTY,
+    User.Role.GUIDANCE,
+)
+
+
 class RoleAccessCodeSerializer(serializers.ModelSerializer):
     """An administrator-issued activation code and its usage."""
 
@@ -662,6 +653,7 @@ class RoleAccessCodeSerializer(serializers.ModelSerializer):
             "code",
             "assigned_role",
             "assigned_module",
+            "member_number",
             "max_uses",
             "used_count",
             "expires_at",
@@ -685,6 +677,31 @@ class RoleAccessCodeSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"max_uses": "A code must allow at least one use."}
             )
+        # A student or staff account cannot be created without the school's
+        # own number for the person, and the code is where it travels. Issuing
+        # a code without one would produce a code that can never be redeemed.
+        member_number = (
+            attrs.get("member_number", getattr(self.instance, "member_number", ""))
+            or ""
+        ).strip()
+        attrs["member_number"] = member_number
+        if role in _ROLES_NEEDING_MEMBER_NUMBER and not member_number:
+            raise serializers.ValidationError(
+                {
+                    "member_number": (
+                        "This role's account needs the school's number for the "
+                        "person: the student's LRN, or the employee ID."
+                    )
+                }
+            )
+        if member_number and attrs.get("max_uses", 1) != 1:
+            raise serializers.ValidationError(
+                {
+                    "max_uses": (
+                        "A code that names one person can only be used once."
+                    )
+                }
+            )
         return attrs
 
     def create(self, validated_data):
@@ -694,34 +711,6 @@ class RoleAccessCodeSerializer(serializers.ModelSerializer):
             validated_data["code"] = generate_access_code()
         validated_data["code"] = validated_data["code"].strip().upper()
         return super().create(validated_data)
-
-
-class AllowedUserRosterSerializer(serializers.ModelSerializer):
-    """The optional master list checked during activation."""
-
-    claimed_by_email = serializers.CharField(
-        source="claimed_by.email", read_only=True, default=None
-    )
-
-    class Meta:
-        model = AllowedUserRoster
-        fields = (
-            "id",
-            "institutional_id",
-            "full_name",
-            "assigned_role",
-            "is_claimed",
-            "claimed_by_email",
-            "claimed_at",
-            "created_at",
-        )
-        read_only_fields = (
-            "id",
-            "is_claimed",
-            "claimed_by_email",
-            "claimed_at",
-            "created_at",
-        )
 
 
 class AdminParentInvitationSerializer(serializers.ModelSerializer):

@@ -166,7 +166,6 @@ export async function requestActivationOtpRequest(payload: {
   email: string
   full_name?: string
   access_code: string
-  institutional_id?: string
 }): Promise<void> {
   try {
     await apiClient.post("/auth/request-activation-otp/", payload, {
@@ -184,10 +183,6 @@ export async function verifyActivationOtpRequest(payload: {
   password: string
   confirm_password: string
   full_name?: string
-  institutional_id?: string
-  student_id?: string
-  employee_id?: string
-  relationship?: string
 }): Promise<{ detail: string; email: string; role: string }> {
   try {
     const { data } = await apiClient.post<{

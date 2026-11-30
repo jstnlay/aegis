@@ -1,14 +1,17 @@
 """
 Closed, role-based activation.
 
-There is no public registration. These tests pin the two rules that make the
+There is no public registration. These tests pin the rules that make the
 access code safe:
 
-1. The role and module come from the code, never from the request payload.
+1. The role, the module and the school's own number for the person come from
+   the code, never from the request payload.
 2. A code is usable a bounded number of times, and a six-digit code is usable
    once, for ten minutes, with at most five wrong attempts.
+3. A student or staff code cannot be issued without the number that account
+   needs, because such a code could never be redeemed.
 
-They also cover the admin-only issue/revoke surface and the optional roster.
+They also cover the administrator-only issue and revoke surface.
 """
 
 import re
@@ -22,7 +25,6 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.accounts.models import (
     ActivationOTP,
-    AllowedUserRoster,
     RoleAccessCode,
     StudentProfile,
     User,
@@ -58,6 +60,7 @@ class ActivationFlowTest(TestCase):
         self.code = RoleAccessCode.objects.create(
             code="AEGIS-TEST0001",
             assigned_role=User.Role.STUDENT,
+            member_number="AEGIS-QA-S0001",
             max_uses=1,
         )
 
@@ -79,7 +82,6 @@ class ActivationFlowTest(TestCase):
                 "otp": otp,
                 "password": "brandnewpass1",
                 "confirm_password": "brandnewpass1",
-                "student_id": "AEGIS-QA-S0001",
                 **extra,
             },
             format="json",
@@ -104,7 +106,7 @@ class ActivationFlowTest(TestCase):
         self.assertEqual(len(mail.outbox), 0)
         self.assertEqual(ActivationOTP.objects.count(), 0)
 
-    def test_verifying_creates_the_account_with_the_codes_role(self):
+    def test_verifying_creates_the_account_with_the_codes_role_and_number(self):
         self._request()
         otp = _otp_from_outbox()
 
@@ -123,15 +125,18 @@ class ActivationFlowTest(TestCase):
         self.assertEqual(self.code.used_count, 1)
         self.assertIsNotNone(ActivationOTP.objects.get().used_at)
 
-    def test_a_role_in_the_payload_is_ignored(self):
+    def test_a_role_or_number_in_the_payload_is_ignored(self):
         self._request()
-        response = self._verify(_otp_from_outbox(), assigned_role=User.Role.ADMIN)
+        response = self._verify(
+            _otp_from_outbox(),
+            assigned_role=User.Role.ADMIN,
+            student_id="SOMEONE-ELSES-NUMBER",
+        )
 
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        self.assertEqual(
-            User.objects.get(email="learner@example.com").role,
-            User.Role.STUDENT,
-        )
+        user = User.objects.get(email="learner@example.com")
+        self.assertEqual(user.role, User.Role.STUDENT)
+        self.assertEqual(user.student_profile.student_id, "AEGIS-QA-S0001")
 
     def test_five_wrong_attempts_close_the_record(self):
         self._request()
@@ -178,28 +183,30 @@ class ActivationFlowTest(TestCase):
         self.assertEqual(len(mail.outbox), 0)
         self.assertEqual(ActivationOTP.objects.count(), 0)
 
-    def test_a_roster_entry_is_checked_and_claimed(self):
-        AllowedUserRoster.objects.create(
-            institutional_id="STU-001",
-            full_name="Learner One",
-            assigned_role=User.Role.STUDENT,
-        )
-
+    def test_a_code_missing_its_student_number_cannot_be_redeemed(self):
+        # A code issued before the number lived on the code, or written
+        # straight into the database: it must fail loudly, not create an
+        # account with no student number.
+        self.code.member_number = ""
+        self.code.save(update_fields=["member_number"])
         self._request()
-        response = self._verify(
-            _otp_from_outbox(), institutional_id="STU-001"
-        )
 
-        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
-        entry = AllowedUserRoster.objects.get()
-        self.assertTrue(entry.is_claimed)
-        self.assertEqual(entry.claimed_by.email, "learner@example.com")
+        refusal = self._verify(_otp_from_outbox())
+
+        self.assertEqual(refusal.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(
+            User.objects.filter(email="learner@example.com").exists()
+        )
 
     def test_only_an_admin_can_issue_a_code(self):
         student = User.objects.create_user(
             email="student@example.com", password="pass12345", role="student"
         )
-        payload = {"assigned_role": User.Role.FACULTY, "max_uses": 1}
+        payload = {
+            "assigned_role": User.Role.FACULTY,
+            "member_number": "EMP-001",
+            "max_uses": 1,
+        }
 
         refused = self.client.post(
             self.admin_codes_url,
@@ -217,3 +224,39 @@ class ActivationFlowTest(TestCase):
         )
         self.assertEqual(created.status_code, status.HTTP_201_CREATED)
         self.assertTrue(created.json()["code"])
+
+    def test_a_student_code_cannot_be_issued_without_a_student_number(self):
+        response = self.client.post(
+            self.admin_codes_url,
+            {"assigned_role": User.Role.STUDENT, "max_uses": 1},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {_token_for(self.admin)}",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("member_number", response.json()["error"]["details"])
+
+    def test_a_parent_code_needs_no_number_and_may_admit_several(self):
+        response = self.client.post(
+            self.admin_codes_url,
+            {"assigned_role": User.Role.PARENT, "max_uses": 5},
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {_token_for(self.admin)}",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_a_code_naming_one_person_cannot_be_reused_by_many(self):
+        response = self.client.post(
+            self.admin_codes_url,
+            {
+                "assigned_role": User.Role.STUDENT,
+                "member_number": "LRN-1",
+                "max_uses": 4,
+            },
+            format="json",
+            HTTP_AUTHORIZATION=f"Bearer {_token_for(self.admin)}",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("max_uses", response.json()["error"]["details"])

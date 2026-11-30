@@ -1659,8 +1659,9 @@ export function useRejectParentInvitation() {
  * A school-issued activation code.
  *
  * AEGIS has no public registration. This code is the only self-service way to
- * create an account, and it carries the role and module the account receives:
- * the applicant cannot choose either. `GET/POST /admin/role-access-codes/`,
+ * create an account, and it carries the role, the module and the school's own
+ * number for the person (the student's LRN, or an employee ID): the applicant
+ * cannot choose any of them. `GET/POST /admin/role-access-codes/`,
  * administrator-only.
  */
 export interface RoleAccessCode {
@@ -1668,6 +1669,8 @@ export interface RoleAccessCode {
   code: string
   assigned_role: UserRole
   assigned_module: string
+  /** The student's LRN, or the employee ID. Empty for parent/admin codes. */
+  member_number: string
   max_uses: number
   used_count: number
   expires_at: string | null
@@ -1700,6 +1703,7 @@ export function useCreateRoleAccessCode() {
       code?: string
       assigned_role: UserRole
       assigned_module?: string
+      member_number?: string
       max_uses: number
       expires_at?: string | null
     }
@@ -1730,68 +1734,6 @@ export function useRevokeRoleAccessCode() {
       void queryClient.invalidateQueries({
         queryKey: ["admin", "role-access-codes"],
       })
-    },
-  })
-}
-
-/**
- * The optional activation roster.
- *
- * When a deployment wants a second check, it lists the people it expects.
- * Activation then requires the institutional id to be on this list and
- * unclaimed. `GET/POST /admin/allowed-users/`, administrator-only.
- */
-export interface AllowedUserRosterEntry {
-  id: string
-  institutional_id: string
-  full_name: string
-  assigned_role: UserRole
-  is_claimed: boolean
-  claimed_by_email: string | null
-  claimed_at: string | null
-  created_at: string
-}
-
-export function useAllowedUsers() {
-  return useQuery<AllowedUserRosterEntry[], Error>({
-    queryKey: ["admin", "allowed-users"],
-    queryFn: async () => {
-      const { results } = await fetchAllPages<AllowedUserRosterEntry>(
-        "/admin/allowed-users/"
-      )
-      return results
-    },
-  })
-}
-
-export function useCreateAllowedUser() {
-  const queryClient = useQueryClient()
-  return useMutation<
-    AllowedUserRosterEntry,
-    Error,
-    { institutional_id: string; full_name: string; assigned_role: UserRole }
-  >({
-    mutationFn: async (payload) => {
-      const { data } = await apiClient.post<AllowedUserRosterEntry>(
-        "/admin/allowed-users/",
-        payload
-      )
-      return data
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["admin", "allowed-users"] })
-    },
-  })
-}
-
-export function useDeleteAllowedUser() {
-  const queryClient = useQueryClient()
-  return useMutation<void, Error, { id: string }>({
-    mutationFn: async ({ id }) => {
-      await apiClient.delete(`/admin/allowed-users/${id}/`)
-    },
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: ["admin", "allowed-users"] })
     },
   })
 }

@@ -27,13 +27,9 @@ import { ErrorNote } from "@/components/feedback/Feedback"
 import {
   USER_ROLES,
   USER_ROLE_LABELS,
-  useAllowedUsers,
-  useCreateAllowedUser,
   useCreateRoleAccessCode,
-  useDeleteAllowedUser,
   useRevokeRoleAccessCode,
   useRoleAccessCodes,
-  type AllowedUserRosterEntry,
   type RoleAccessCode,
   type UserRole,
 } from "@/features/admin/api"
@@ -43,10 +39,9 @@ import { normalizeApiError } from "@/lib/error"
  * Closed registration controls.
  *
  * AEGIS has no public sign-up. A school-issued access code is the only
- * self-service way to create an account, and the code carries the role and
- * module the account receives — the applicant never chooses either. The
- * roster below is the optional second check: when it is populated, activation
- * also requires the person's institutional id to be listed and unclaimed.
+ * self-service way to create an account. The code carries the role, the module
+ * the account lands in, and the school's own number for the person (a student's
+ * LRN, or an employee ID) — the applicant never chooses or types any of them.
  */
 export function AdminAccessCodesPage() {
   const codesQuery = useRoleAccessCodes()
@@ -81,6 +76,7 @@ export function AdminAccessCodesPage() {
           </Badge>
           <div className="text-xs whitespace-nowrap text-muted-foreground">
             {code.assigned_module}
+            {code.member_number ? ` · ${code.member_number}` : ""}
           </div>
         </div>
       ),
@@ -169,8 +165,6 @@ export function AdminAccessCodesPage() {
           />
         </CardContent>
       </Card>
-
-      <RosterCard />
     </div>
   )
 }
@@ -250,9 +244,17 @@ function RevokeCodeButton({ code }: { code: RoleAccessCode }) {
   )
 }
 
+/** Roles whose account needs the school's own number for the person. */
+const ROLES_NEEDING_MEMBER_NUMBER: readonly UserRole[] = [
+  "student",
+  "faculty",
+  "guidance",
+]
+
 const EMPTY_CODE_FORM = {
   code: "",
   assigned_role: "student" as UserRole,
+  member_number: "",
   max_uses: "1",
   expires_at: "",
 }
@@ -263,7 +265,15 @@ function NewAccessCodeDialog() {
   const [form, setForm] = useState(EMPTY_CODE_FORM)
 
   const maxUses = Number.parseInt(form.max_uses, 10)
-  const canSubmit = Number.isInteger(maxUses) && maxUses >= 1
+  const needsMemberNumber = ROLES_NEEDING_MEMBER_NUMBER.includes(
+    form.assigned_role
+  )
+  const memberNumber = form.member_number.trim()
+  const canSubmit =
+    Number.isInteger(maxUses) &&
+    maxUses >= 1 &&
+    (!needsMemberNumber || memberNumber.length > 0) &&
+    (memberNumber.length === 0 || maxUses === 1)
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -274,8 +284,10 @@ function NewAccessCodeDialog() {
         <DialogHeader>
           <DialogTitle>Issue an access code</DialogTitle>
           <DialogDescription>
-            The role below decides where the person lands after activating.
-            Leave the code blank to have the server generate one.
+            The role below decides where the person lands after activating. A
+            student or staff code also carries the school's own number for that
+            person, so they never type it. Leave the code blank to have the
+            server generate one.
           </DialogDescription>
         </DialogHeader>
 
@@ -288,6 +300,7 @@ function NewAccessCodeDialog() {
               {
                 ...(form.code.trim() ? { code: form.code.trim() } : {}),
                 assigned_role: form.assigned_role,
+                ...(memberNumber ? { member_number: memberNumber } : {}),
                 max_uses: maxUses,
                 expires_at: form.expires_at || null,
               },
@@ -304,21 +317,47 @@ function NewAccessCodeDialog() {
             label="Role"
             id="new-code-role"
             value={form.assigned_role}
-            onChange={(value) =>
-              setForm({ ...form, assigned_role: value as UserRole })
-            }
+            onChange={(value) => {
+              const role = value as UserRole
+              setForm({
+                ...form,
+                assigned_role: role,
+                // A code that names one person admits exactly that person.
+                ...(ROLES_NEEDING_MEMBER_NUMBER.includes(role)
+                  ? { max_uses: "1" }
+                  : {}),
+              })
+            }}
             options={USER_ROLES.map((role) => ({
               value: role,
               label: USER_ROLE_LABELS[role],
             }))}
           />
+          {needsMemberNumber ? (
+            <Field
+              label={
+                form.assigned_role === "student"
+                  ? "Student number (LRN)"
+                  : "Employee ID"
+              }
+              id="new-code-member-number"
+              value={form.member_number}
+              onChange={(value) => setForm({ ...form, member_number: value })}
+              hint="The school's own number for this person. It is stored on the code, so give this code only to them."
+              required
+            />
+          ) : null}
           <Field
             label="Maximum uses"
             id="new-code-max-uses"
             type="number"
             value={form.max_uses}
             onChange={(value) => setForm({ ...form, max_uses: value })}
-            hint="How many people may activate with this one code."
+            hint={
+              needsMemberNumber
+                ? "One code, one person: this must stay 1."
+                : "How many people may activate with this one code."
+            }
             required
           />
           <Field
@@ -351,234 +390,6 @@ function NewAccessCodeDialog() {
             </Button>
             <Button type="submit" disabled={!canSubmit || create.isPending}>
               {create.isPending ? "Creating…" : "Create code"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  )
-}
-
-/**
- * The optional activation roster.
- *
- * Populating it makes activation require a matching, unclaimed institutional
- * id. Leaving it empty means a code alone admits the person.
- */
-function RosterCard() {
-  const rosterQuery = useAllowedUsers()
-  const rows = rosterQuery.data ?? []
-
-  const { pagination, pageRows, setPageSize } = useDataTablePagination(
-    rows,
-    10,
-    "roster"
-  )
-
-  const columns: readonly DataTableColumn<AllowedUserRosterEntry>[] = [
-    {
-      key: "name",
-      header: "Name",
-      cell: (entry) => (
-        <div className="min-w-0">
-          <div className="font-medium whitespace-nowrap">{entry.full_name}</div>
-          <div className="text-xs whitespace-nowrap text-muted-foreground">
-            {entry.institutional_id}
-          </div>
-        </div>
-      ),
-    },
-    {
-      key: "role",
-      header: "Role",
-      cell: (entry) => (
-        <Badge variant="secondary" data-user-role={entry.assigned_role}>
-          {USER_ROLE_LABELS[entry.assigned_role] ?? entry.assigned_role}
-        </Badge>
-      ),
-    },
-    {
-      key: "claimed",
-      header: "Claimed",
-      cell: (entry) => (
-        <span className="text-sm text-muted-foreground whitespace-nowrap">
-          {entry.is_claimed
-            ? (entry.claimed_by_email ?? "Yes")
-            : "Not yet"}
-        </span>
-      ),
-    },
-    {
-      key: "actions",
-      header: <span className="sr-only">Actions</span>,
-      cell: (entry) => <DeleteRosterButton entry={entry} />,
-    },
-  ]
-
-  return (
-    <Card>
-      <CardHeader>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-1">
-            <CardTitle>Activation roster</CardTitle>
-            <CardDescription>
-              Optional. When this list has entries, activation also requires the
-              institutional id to be listed here and not already claimed.
-            </CardDescription>
-          </div>
-          <NewRosterEntryDialog />
-        </div>
-      </CardHeader>
-      <CardContent>
-        <DataTable
-          caption="Activation roster"
-          columns={columns}
-          rows={pageRows}
-          rowKey={(entry) => entry.id}
-          isLoading={rosterQuery.isLoading}
-          error={
-            rosterQuery.isError
-              ? normalizeApiError(rosterQuery.error).message
-              : null
-          }
-          loadingLabel="Loading roster"
-          emptyMessage="The roster is empty, so a code alone admits a person."
-          pagination={pagination}
-          onPageSizeChange={setPageSize}
-        />
-      </CardContent>
-    </Card>
-  )
-}
-
-function DeleteRosterButton({ entry }: { entry: AllowedUserRosterEntry }) {
-  const remove = useDeleteAllowedUser()
-  const [open, setOpen] = useState(false)
-
-  return (
-    <>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="text-destructive hover:text-destructive"
-        onClick={() => {
-          remove.reset()
-          setOpen(true)
-        }}
-      >
-        Remove
-      </Button>
-      <ConfirmDialog
-        open={open}
-        onOpenChange={(next) => {
-          if (!next) setOpen(false)
-        }}
-        title={`Remove ${entry.full_name}?`}
-        description="They will no longer be accepted during activation. A claimed entry is not affected by name; removing it only closes the listing."
-        confirmLabel="Remove"
-        pending={remove.isPending}
-        onConfirm={() =>
-          remove.mutate({ id: entry.id }, { onSuccess: () => setOpen(false) })
-        }
-      />
-      {remove.isError ? (
-        <ErrorNote message={normalizeApiError(remove.error).message} />
-      ) : null}
-    </>
-  )
-}
-
-const EMPTY_ROSTER_FORM = {
-  institutional_id: "",
-  full_name: "",
-  assigned_role: "student" as UserRole,
-}
-
-function NewRosterEntryDialog() {
-  const create = useCreateAllowedUser()
-  const [open, setOpen] = useState(false)
-  const [form, setForm] = useState(EMPTY_ROSTER_FORM)
-
-  const canSubmit =
-    form.institutional_id.trim().length > 0 &&
-    form.full_name.trim().length > 0
-
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline">Add person</Button>
-      </DialogTrigger>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>Add to the roster</DialogTitle>
-          <DialogDescription>
-            The institutional id is what activation checks. It is the student
-            or employee number the school already uses.
-          </DialogDescription>
-        </DialogHeader>
-
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (!canSubmit) return
-            create.mutate(
-              {
-                institutional_id: form.institutional_id.trim(),
-                full_name: form.full_name.trim(),
-                assigned_role: form.assigned_role,
-              },
-              {
-                onSuccess: () => {
-                  setOpen(false)
-                  setForm(EMPTY_ROSTER_FORM)
-                },
-              }
-            )
-          }}
-        >
-          <Field
-            label="Institutional ID"
-            id="new-roster-id"
-            value={form.institutional_id}
-            onChange={(value) => setForm({ ...form, institutional_id: value })}
-            required
-          />
-          <Field
-            label="Full name"
-            id="new-roster-name"
-            value={form.full_name}
-            onChange={(value) => setForm({ ...form, full_name: value })}
-            required
-          />
-          <ChoiceField
-            label="Role"
-            id="new-roster-role"
-            value={form.assigned_role}
-            onChange={(value) =>
-              setForm({ ...form, assigned_role: value as UserRole })
-            }
-            options={USER_ROLES.map((role) => ({
-              value: role,
-              label: USER_ROLE_LABELS[role],
-            }))}
-          />
-
-          {create.isError ? (
-            <ErrorNote message={normalizeApiError(create.error).message} />
-          ) : null}
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setOpen(false)}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!canSubmit || create.isPending}>
-              {create.isPending ? "Adding…" : "Add person"}
             </Button>
           </DialogFooter>
         </form>

@@ -399,6 +399,11 @@ class RoleAccessCode(TimestampedModel):
     kept separate from ``assigned_role`` because a school may run more than
     one module for the same role (for example a faculty account scoped to
     grades only); when blank, the role's default module is used.
+
+    ``member_number`` is the school's own identifier for the person the code
+    is for: the student's LRN, or a staff member's employee id. It travels
+    with the code, so the person activating never types it and it cannot
+    disagree with what the school has on file.
     """
 
     class Module(models.TextChoices):
@@ -417,6 +422,7 @@ class RoleAccessCode(TimestampedModel):
     used_count = models.PositiveIntegerField(default=0)
     expires_at = models.DateTimeField(null=True, blank=True)
     is_active = models.BooleanField(default=True)
+    member_number = models.CharField(max_length=32, blank=True, default="")
 
     class Meta:
         verbose_name = "role access code"
@@ -460,7 +466,6 @@ class ActivationOTP(TimestampedModel):
 
     email = models.EmailField(db_index=True)
     full_name = models.CharField(max_length=150, blank=True)
-    institutional_id = models.CharField(max_length=32, blank=True)
     access_code = models.ForeignKey(
         RoleAccessCode,
         on_delete=models.PROTECT,
@@ -497,40 +502,6 @@ class ActivationOTP(TimestampedModel):
     @property
     def is_valid(self):
         return not (self.is_used or self.is_expired or self.is_locked)
-
-
-class AllowedUserRoster(TimestampedModel):
-    """
-    The optional master list a code activation can be checked against.
-
-    A role access code proves the school issued an invitation; the roster is
-    the second fact that the person named in it is on the school's list. It
-    is optional because a deployment may issue codes directly, and it is
-    matched on institutional id, not email, because the school knows its own
-    student/employee number.
-    """
-
-    institutional_id = models.CharField(max_length=32, unique=True)
-    full_name = models.CharField(max_length=150)
-    assigned_role = models.CharField(max_length=20, choices=User.Role.choices)
-    is_claimed = models.BooleanField(default=False)
-    claimed_by = models.ForeignKey(
-        User,
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="roster_claims",
-    )
-    claimed_at = models.DateTimeField(null=True, blank=True)
-
-    class Meta:
-        verbose_name = "allowed user roster entry"
-        verbose_name_plural = "allowed user roster"
-        ordering = ["full_name"]
-
-    def __str__(self):
-        state = "claimed" if self.is_claimed else "available"
-        return f"{self.full_name} ({self.institutional_id}, {state})"
 
 
 class ParentInvitation(TimestampedModel):

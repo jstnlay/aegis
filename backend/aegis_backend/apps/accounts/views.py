@@ -32,7 +32,6 @@ from .activation import (
     verify_activation_otp,
 )
 from .models import (
-    AllowedUserRoster,
     ConsentRecord,
     FacultyProfile,
     ParentInvitation,
@@ -64,7 +63,6 @@ from .serializers import (
     AegisTokenObtainPairSerializer,
     AdminParentInvitationSerializer,
     AdminUserUpdateSerializer,
-    AllowedUserRosterSerializer,
     ConsentRecordSerializer,
     FacultyProfileListSerializer,
     LogoutSerializer,
@@ -727,7 +725,6 @@ class RequestActivationOTPView(APIView):
             email=data["email"],
             access_code=data["access_code"],
             full_name=data.get("full_name", ""),
-            institutional_id=data.get("institutional_id", ""),
         )
         return Response(
             {"detail": ACTIVATION_REQUEST_ANSWER},
@@ -758,13 +755,6 @@ class VerifyActivationOTPView(APIView):
                 otp=data["otp"],
                 password=data["password"],
                 full_name=data.get("full_name", ""),
-                institutional_id=data.get("institutional_id", ""),
-                student_id=data.get("student_id", ""),
-                employee_id=data.get("employee_id", ""),
-                relationship=data.get(
-                    "relationship",
-                    ParentProfile.RelationshipType.OTHER,
-                ),
             )
         except ActivationError as exc:
             return Response(
@@ -841,30 +831,6 @@ class RoleAccessCodeRevokeView(APIView):
         code.is_active = False
         code.save(update_fields=["is_active", "updated_at"])
         return Response({"detail": "Access code revoked."})
-
-
-class AllowedUserRosterListCreateView(generics.ListCreateAPIView):
-    """GET/POST /api/v1/admin/allowed-users/ - optional activation roster."""
-
-    queryset = AllowedUserRoster.objects.all()
-    serializer_class = AllowedUserRosterSerializer
-    permission_classes = [IsAdminUser]
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        role = self.request.query_params.get("role")
-        if role:
-            qs = qs.filter(assigned_role=role)
-        return qs
-
-
-class AllowedUserRosterDetailView(generics.RetrieveUpdateDestroyAPIView):
-    """GET/PATCH/DELETE /api/v1/admin/allowed-users/{id}/."""
-
-    queryset = AllowedUserRoster.objects.all()
-    serializer_class = AllowedUserRosterSerializer
-    permission_classes = [IsAdminUser]
-    http_method_names = ["get", "patch", "delete", "head", "options"]
 
 
 class StudentInviteParentView(APIView):

@@ -30,7 +30,6 @@ from apps.audit.services import record_audit
 from .models import (
     ActivationOTP,
     AdminProfile,
-    AllowedUserRoster,
     FacultyProfile,
     GuidanceProfile,
     ParentProfile,
@@ -79,7 +78,6 @@ def issue_activation_otp(
     email: str,
     access_code: str,
     full_name: str = "",
-    institutional_id: str = "",
 ) -> ActivationOTP | None:
     """
     Mint and mail a six-digit code if the access code and address are usable.
@@ -107,7 +105,6 @@ def issue_activation_otp(
     record = ActivationOTP.objects.create(
         email=email,
         full_name=full_name.strip()[:150],
-        institutional_id=institutional_id.strip()[:32],
         access_code=code,
         otp_hash=_hash_otp(email, otp),
         expires_at=now + timezone.timedelta(minutes=ActivationOTP.LIFETIME_MINUTES),
@@ -122,10 +119,6 @@ def verify_activation_otp(
     otp: str,
     password: str,
     full_name: str = "",
-    institutional_id: str = "",
-    student_id: str = "",
-    employee_id: str = "",
-    relationship: str = ParentProfile.RelationshipType.OTHER,
 ) -> User | None:
     """
     Redeem the newest code for ``email`` and create the account.
@@ -171,11 +164,15 @@ def verify_activation_otp(
         resolved_full_name = (full_name or record.full_name).strip()
         first_name, last_name = _split_name(resolved_full_name)
 
+        # The school's own number for this person rides on the code, so the
+        # person activating never types it and it cannot drift from the
+        # school's record.
+        employee_id = student_id = ""
         if role in (User.Role.FACULTY, User.Role.GUIDANCE):
-            employee_id = (employee_id or "").strip()
+            employee_id = code.member_number.strip()
             if not employee_id:
                 raise ActivationError(
-                    "An employee ID is required for this account."
+                    "This code is missing the employee ID it must carry."
                 )
             model = (
                 FacultyProfile
@@ -186,35 +183,15 @@ def verify_activation_otp(
                 raise ActivationError("That employee ID is already in use.")
 
         if role == User.Role.STUDENT:
-            student_id = (student_id or "").strip()
+            student_id = code.member_number.strip()
             if not student_id:
                 raise ActivationError(
-                    "A student number is required for this account."
+                    "This code is missing the student number it must carry."
                 )
             if StudentProfile.objects.filter(
                 student_id__iexact=student_id
             ).exists():
                 raise ActivationError("That student number is already in use.")
-
-        roster = None
-        resolved_institutional_id = (
-            institutional_id or record.institutional_id
-        ).strip()
-        if resolved_institutional_id:
-            roster = (
-                AllowedUserRoster.objects.select_for_update()
-                .filter(institutional_id__iexact=resolved_institutional_id)
-                .first()
-            )
-            if roster is not None:
-                if roster.is_claimed:
-                    raise ActivationError(
-                        "That institutional ID has already been claimed."
-                    )
-                if roster.assigned_role != role:
-                    raise ActivationError(
-                        "That institutional ID is not on this role's roster."
-                    )
 
         user = User(
             email=email,
@@ -242,8 +219,11 @@ def verify_activation_otp(
                 enrollment_date=timezone.localdate(),
             )
         elif role == User.Role.PARENT:
+            # The relationship to the child is not knowable here; the
+            # invitation flow sets it on the link that actually names a child.
             ParentProfile.objects.create(
-                user=user, relationship_to_student=relationship
+                user=user,
+                relationship_to_student=ParentProfile.RelationshipType.OTHER,
             )
 
         code.used_count = F("used_count") + 1
@@ -251,19 +231,6 @@ def verify_activation_otp(
 
         record.used_at = now
         record.save(update_fields=["used_at", "updated_at"])
-
-        if roster is not None:
-            roster.is_claimed = True
-            roster.claimed_by = user
-            roster.claimed_at = now
-            roster.save(
-                update_fields=[
-                    "is_claimed",
-                    "claimed_by",
-                    "claimed_at",
-                    "updated_at",
-                ]
-            )
 
     try:
         record_audit(action="create", instance=user, user=user)
