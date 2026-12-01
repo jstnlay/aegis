@@ -5,9 +5,11 @@ Covers: model validation, serializers, API endpoints, scoped querysets,
 role-based permissions, grade lifecycle, and data-scope authorization.
 """
 
+import importlib
 from decimal import Decimal
 from unittest import mock
 
+from django.apps import apps as global_apps
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.test import TestCase
@@ -1008,6 +1010,124 @@ class GradeReopenActionTest(AcademicsTestBase):
 
         self.grade1.refresh_from_db()
         self.assertEqual(self.grade1.status, Grade.StatusChoices.FINALIZED)
+
+
+class GradeBulkPublishTest(AcademicsTestBase):
+    """
+    Publishing a whole term is the bulk half of `finalize`.
+
+    The demo imports three terms and has no shell, so the alternative was the
+    single-row button 700+ times or `provision_client_access
+    --finalize-grades`. Bulk publishing deliberately sends no GRADE_POSTED
+    notification -- the single-row action stays the path that tells a family.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.term1 = AcademicTerm.objects.create(
+            name="Term 1", academic_year="2025-2026"
+        )
+        self.term2 = AcademicTerm.objects.create(
+            name="Term 2", academic_year="2025-2026"
+        )
+        self.grade1.term = self.term1
+        self.grade1.status = Grade.StatusChoices.DRAFT
+        self.grade1.save()
+
+        self.grade2 = Grade.objects.create(
+            student=self.student_profile,
+            subject_assignment=self.sa_science,
+            grading_period=self.gp2,
+            score=Decimal("90.00"),
+            encoded_by=self.faculty2_profile,
+            term=self.term2,
+            status=Grade.StatusChoices.SUBMITTED,
+        )
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {self._get_token(self.admin_user)}"
+        )
+
+    @staticmethod
+    def _get_token(user):
+        from rest_framework_simplejwt.tokens import RefreshToken
+        return str(RefreshToken.for_user(user).access_token)
+
+    def test_it_publishes_draft_and_submitted_grades_in_the_term(self):
+        response = self.client.post(
+            f"/api/v1/academics/grades/publish/?term={self.term1.id}",
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["published"], 1)
+
+        self.grade1.refresh_from_db()
+        self.grade2.refresh_from_db()
+        self.assertEqual(self.grade1.status, Grade.StatusChoices.FINALIZED)
+        self.assertEqual(self.grade2.status, Grade.StatusChoices.SUBMITTED)
+
+    def test_without_a_term_it_publishes_every_unpublished_grade(self):
+        response = self.client.post(
+            "/api/v1/academics/grades/publish/", format="json"
+        )
+        self.assertEqual(response.data["published"], 2)
+
+    def test_it_leaves_an_already_finalized_grade_alone(self):
+        self.grade1.status = Grade.StatusChoices.FINALIZED
+        self.grade1.save()
+
+        response = self.client.post(
+            "/api/v1/academics/grades/publish/", format="json"
+        )
+        self.assertEqual(response.data["published"], 1)
+
+    def test_faculty_cannot_publish(self):
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {self._get_token(self.faculty_user)}"
+        )
+        response = self.client.post(
+            "/api/v1/academics/grades/publish/", format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.grade1.refresh_from_db()
+        self.assertEqual(self.grade1.status, Grade.StatusChoices.DRAFT)
+
+
+class GradeTermBackfillMigrationTest(AcademicsTestBase):
+    """
+    A grade written before the periods were linked had no term at all.
+
+    That is why the header term filter showed nothing for the imported client
+    grades and why reopening a term matched none of them. The migration links
+    each period to its term and tags the untagged rows.
+    """
+
+    def test_it_links_the_period_and_tags_its_grades(self):
+        AcademicTerm.objects.create(
+            name=self.gp1.name, academic_year=self.ay.name
+        )
+        self.assertIsNone(self.grade1.term_id)
+
+        migration = importlib.import_module(
+            "apps.academics.migrations.0009_link_grading_periods_to_terms"
+        )
+        migration.link_terms_and_tag_grades(global_apps, None)
+
+        self.gp1.refresh_from_db()
+        self.grade1.refresh_from_db()
+        self.assertEqual(self.gp1.academic_term.name, self.gp1.name)
+        self.assertEqual(self.grade1.term_id, self.gp1.academic_term_id)
+
+    def test_it_leaves_a_period_with_no_matching_term_alone(self):
+        migration = importlib.import_module(
+            "apps.academics.migrations.0009_link_grading_periods_to_terms"
+        )
+        migration.link_terms_and_tag_grades(global_apps, None)
+
+        self.gp1.refresh_from_db()
+        self.grade1.refresh_from_db()
+        self.assertIsNone(self.gp1.academic_term_id)
+        self.assertIsNone(self.grade1.term_id)
 
 
 # ===========================================================================

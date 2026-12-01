@@ -50,7 +50,9 @@ deploy's `manage.py migrate` step creates them
 the adviser of each class (the names the workbooks carry), the academic year
 with its three grading periods, and one subject assignment per learning area
 per section. It is idempotent and writes no learner record. Nothing has to be
-run by hand.
+run by hand. `0009_link_grading_periods_to_terms` then links each grading
+period to its global term (and tags any grade written before that link), which
+is the term the header filter and every dashboard read.
 
 On a database that has not run this project's build -- a local one, or the
 Supabase instance reached directly -- the same structure comes from the
@@ -83,10 +85,13 @@ administrator action (`POST /api/v1/academics/grades/{id}/finalize/`), and
 the risk engine reads finalized grades only.
 
 A finalized grade is locked against every write path, the importer included.
-To correct one, open *Admin -> Grades*, pick the term in the header, and
-choose **Reopen finalized**: that term's finalized grades return to `draft`
-and the corrected file imports over them. Finalize them again afterwards --
-reopening takes them off the student and parent dashboards until you do.
+To correct one, open *Admin -> Grades* and choose **Reopen finalized**: every
+finalized grade returns to `draft` (the action is school-wide, because the
+first import wrote its rows before the grading periods were linked to terms)
+and the corrected file imports over them. Choose **Publish grades** afterwards
+to finalize the set again -- unlike the per-row Finalize button, it sends no
+grade-posted notification, so a family that must be told still goes through
+its own row.
 
 ## Signing in as each role
 
@@ -213,8 +218,8 @@ already built it, so `migrate` is only a no-op safety net here), the roster
 before the grades, credentials and publication last. Do not re-run
 `import_client_datasets` after `--finalize-grades`: the importer refuses to
 overwrite a finalized grade, so the second import reports those rows as
-errors. Reopen the published term on *Admin -> Grades* first if the corrected
-file has to replace grades that were already finalized.
+errors. Reopen the finalized grades on *Admin -> Grades* first if the
+corrected file has to replace grades that were already published.
 
 This is a one-time load. The Render build does not import the workbooks on
 purpose -- every deploy would hit the finalized-grade lock once the grades

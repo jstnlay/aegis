@@ -567,15 +567,38 @@ export function useFinalizeGrade() {
  *
  * The inverse of `finalize`. A finalized grade is locked against every write
  * path, the grade importer included, so a correction has to reopen it first.
- * The selected term scopes the change; without a term every finalized grade
- * is reopened.
+ * It is school-wide on purpose: the client's first import wrote its rows
+ * before the grading periods were linked to their terms, so a term-scoped
+ * reopen matched none of the grades that were actually finalized.
  */
 export function useReopenGrades() {
   const queryClient = useQueryClient()
-  return useMutation<{ reopened: number }, Error, { term?: string }>({
-    mutationFn: async ({ term }) => {
+  return useMutation<{ reopened: number }, Error, void>({
+    mutationFn: async () => {
       const { data } = await apiClient.post<{ reopened: number }>(
-        `/academics/grades/reopen/${term ? `?term=${term}` : ""}`
+        "/academics/grades/reopen/"
+      )
+      return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "grades"] })
+    },
+  })
+}
+
+/**
+ * Finalize every draft or submitted grade. `POST /academics/grades/publish/`.
+ *
+ * The bulk half of `finalize`. It changes the status only; the single-row
+ * action is the one that dispatches GRADE_POSTED, so a family that must be
+ * told about a grade still goes through that row.
+ */
+export function usePublishGrades() {
+  const queryClient = useQueryClient()
+  return useMutation<{ published: number }, Error, void>({
+    mutationFn: async () => {
+      const { data } = await apiClient.post<{ published: number }>(
+        "/academics/grades/publish/"
       )
       return data
     },

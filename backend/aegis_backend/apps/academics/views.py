@@ -688,7 +688,7 @@ class GradeViewSet(viewsets.ModelViewSet):
             # TC-FAC-12: another faculty's grade is refused by the object
             # check, which requires the unscoped queryset below.
             return [IsFacultyOwnerOfGrade()]
-        if self.action in ("finalize", "reopen"):
+        if self.action in ("finalize", "reopen", "publish"):
             return [IsAdminUser()]
         return [IsAdminOrReadOnly()]
 
@@ -971,6 +971,35 @@ class GradeViewSet(viewsets.ModelViewSet):
             status=Grade.StatusChoices.DRAFT, updated_at=timezone.now()
         )
         return Response({"reopened": reopened})
+
+    @action(
+        detail=False,
+        methods=["post"],
+        permission_classes=[IsAdminUser],
+        url_path="publish",
+    )
+    @transaction.atomic
+    def publish(self, request):
+        """
+        POST /grades/publish/ — finalize every draft or submitted grade.
+
+        The bulk half of ``finalize``, for a school that just imported its
+        term. It mirrors ``provision_client_access --finalize-grades``: the
+        status change only, with no GRADE_POSTED notifications, so a row a
+        family must be told about still goes through the single-row action.
+        The list filters scope it (``?term=...``); without one every
+        unpublished grade is finalized.
+        """
+        qs = self.get_queryset().exclude(
+            status=Grade.StatusChoices.FINALIZED
+        )
+        term_id = request.query_params.get("term")
+        if term_id:
+            qs = qs.filter(term_id=term_id)
+        published = qs.update(
+            status=Grade.StatusChoices.FINALIZED, updated_at=timezone.now()
+        )
+        return Response({"published": published})
 
     @action(detail=False, methods=["post"], url_path="batch-import")
     def batch_import(self, request):

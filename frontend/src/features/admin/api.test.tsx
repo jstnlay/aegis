@@ -15,6 +15,7 @@ import {
   useAuditLogs,
   useGradeLevelComparison,
   useImportJobs,
+  usePublishGrades,
   useReopenGrades,
   useRiskDistribution,
   useSchoolWideMetrics,
@@ -243,12 +244,12 @@ describe("admin list clients use the paginated envelope", () => {
 })
 
 describe("admin grade reopening", () => {
-  it("scopes the reopen to the selected term", async () => {
+  it("reopens every finalized grade in one call", async () => {
     /*
      * The importer refuses to overwrite a finalized grade, so a correction
-     * has to reopen it first. The term is the scope: reopening the whole
-     * school to fix one term would take every published grade off the
-     * student and parent dashboards.
+     * has to reopen it first. The call is deliberately not term-scoped: the
+     * first client import wrote its rows before the grading periods were
+     * linked to terms, so a term filter matched none of them.
      */
     const mockedPost = vi.mocked(apiClient.post)
     mockedPost.mockResolvedValueOnce({ data: { reopened: 2 } })
@@ -256,13 +257,25 @@ describe("admin grade reopening", () => {
     const { result } = renderHook(() => useReopenGrades(), {
       wrapper: createWrapper(),
     })
-    result.current.mutate({ term: "term-1" })
+    result.current.mutate()
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
-    expect(mockedPost).toHaveBeenCalledWith(
-      "/academics/grades/reopen/?term=term-1"
-    )
+    expect(mockedPost).toHaveBeenCalledWith("/academics/grades/reopen/")
     expect(result.current.data?.reopened).toBe(2)
+  })
+
+  it("publishes every unpublished grade in one call", async () => {
+    const mockedPost = vi.mocked(apiClient.post)
+    mockedPost.mockResolvedValueOnce({ data: { published: 5 } })
+
+    const { result } = renderHook(() => usePublishGrades(), {
+      wrapper: createWrapper(),
+    })
+    result.current.mutate()
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(mockedPost).toHaveBeenCalledWith("/academics/grades/publish/")
+    expect(result.current.data?.published).toBe(5)
   })
 })
 

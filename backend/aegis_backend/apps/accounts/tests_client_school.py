@@ -163,6 +163,23 @@ class ClientSchoolStructureTest(ClientSchoolTestCase):
         )
         self.assertEqual(names, {"Term 1", "Term 2", "Term 3"})
 
+    def test_each_grading_period_is_linked_to_its_term(self):
+        """
+        The link is what tags a grade written without a job term.
+
+        ``Grade.save()`` falls back to the grading period's ``academic_term``
+        when the job carries none, which is how ``import_client_datasets``
+        writes its rows. An unlinked period leaves those grades untagged, and
+        the header term filter shows nothing for them.
+        """
+        run_provision(stdout=io.StringIO())
+
+        for period in GradingPeriod.objects.filter(
+            academic_year__name="2026-2027"
+        ):
+            self.assertIsNotNone(period.academic_term_id)
+            self.assertEqual(period.academic_term.name, period.name)
+
     def test_it_creates_the_academic_terms_the_dashboards_filter_by(self):
         """The header term selector reads AcademicTerm; the three must exist."""
         run_provision(stdout=io.StringIO())

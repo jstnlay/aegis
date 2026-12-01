@@ -100,8 +100,8 @@ class Command(BaseCommand):
 
         with transaction.atomic():
             academic_year = self._ensure_academic_year()
-            self._ensure_grading_periods(academic_year)
-            self._ensure_academic_terms(academic_year)
+            terms = self._ensure_academic_terms(academic_year)
+            self._ensure_grading_periods(academic_year, terms)
             grade_levels = self._ensure_grade_levels()
             subjects = self._ensure_subjects(grade_levels)
 
@@ -155,13 +155,30 @@ class Command(BaseCommand):
         )
         return year
 
-    def _ensure_grading_periods(self, academic_year):
+    def _ensure_grading_periods(self, academic_year, terms):
+        """
+        One grading period per term, linked to it.
+
+        The link is what tags a grade written without a job term
+        (``import_client_datasets``, and older imports): ``Grade.save()``
+        derives its term from the period's ``academic_term``. Without it the
+        grade carries no term, and the header term filter shows nothing for it.
+        """
         for name, order, start, end in GRADING_PERIODS:
+            term = terms.get(name)
             period, created = GradingPeriod.objects.get_or_create(
                 academic_year=academic_year,
                 name=name,
-                defaults={"order": order, "start_date": start, "end_date": end},
+                defaults={
+                    "order": order,
+                    "start_date": start,
+                    "end_date": end,
+                    "academic_term": term,
+                },
             )
+            if not created and period.academic_term_id is None and term is not None:
+                period.academic_term = term
+                period.save(update_fields=["academic_term"])
             self.stdout.write(
                 f"{'CREATED' if created else 'EXISTS '} grading_period={period.name}"
             )
@@ -173,8 +190,9 @@ class Command(BaseCommand):
         One term per grading period, sharing its name, so ``Term 1`` resolves in
         a file and in the dropdown alike. Exactly one is active: the term the
         school is currently in, or the first when today falls outside them all.
+        Returns them keyed by name for the grading-period link.
         """
-        terms = []
+        terms = {}
         for name, _order, start, end in GRADING_PERIODS:
             term, created = AcademicTerm.objects.get_or_create(
                 name=name,
@@ -184,12 +202,16 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"{'CREATED' if created else 'EXISTS '} academic_term={term.name}"
             )
-            terms.append(term)
+            terms[name] = term
 
         if terms and not AcademicTerm.objects.filter(is_active=True).exists():
-            active = AcademicTerm.for_date(timezone.localdate()) or terms[0]
+            active = AcademicTerm.for_date(timezone.localdate()) or terms[
+                GRADING_PERIODS[0][0]
+            ]
             active.is_active = True
             active.save(update_fields=["is_active", "updated_at"])
+
+        return terms
 
     def _ensure_grade_levels(self):
         grade_levels = {}

@@ -27,10 +27,10 @@ import {
   GRADE_STATUS_LABELS,
   useAdminGrades,
   useFinalizeGrade,
+  usePublishGrades,
   useReopenGrades,
   type AdminGrade,
 } from "@/features/admin/api"
-import { useTermFilter } from "@/features/terms/TermFilter"
 import { normalizeApiError } from "@/lib/error"
 import { formatCount } from "@/lib/metric-format"
 
@@ -50,9 +50,12 @@ import { formatCount } from "@/lib/metric-format"
  *
  * Finalizing dispatches GRADE_POSTED to the student and their linked parents,
  * which is why the operation is offered as a deliberate action rather than a
- * bulk one. Reopening is its inverse and is scoped to the header's term: it is
- * the only way a corrected import can replace a grade that was already
- * published.
+ * bulk one. Two bulk controls cover the import workflow instead: Publish
+ * finalizes every draft or submitted grade without notifications (the same
+ * thing `provision_client_access --finalize-grades` does), and Reopen returns
+ * every finalized grade to draft so a corrected import can replace it. Both
+ * are school-wide because a term-scoped reopen matched nothing when the first
+ * client import wrote its rows before the periods were linked to terms.
  */
 /** A stable empty-array identity, so the `useMemo` below can depend on it. */
 const EMPTY_GRADES: readonly AdminGrade[] = []
@@ -61,12 +64,12 @@ export function AdminGradesPage() {
   const [status, setStatus] = useState<AdminGrade["status"] | "all">("all")
   const [search, setSearch] = useState("")
   const [confirmReopen, setConfirmReopen] = useState(false)
+  const [confirmPublish, setConfirmPublish] = useState(false)
 
-  const { termId, terms } = useTermFilter()
   const gradesQuery = useAdminGrades()
   const finalize = useFinalizeGrade()
   const reopen = useReopenGrades()
-  const selectedTerm = terms.find((term) => term.id === termId)
+  const publish = usePublishGrades()
 
   const grades = useMemo(
     () => gradesQuery.data ?? EMPTY_GRADES,
@@ -199,33 +202,52 @@ export function AdminGradesPage() {
             finalization.
           </p>
         </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={reopen.isPending}
-          onClick={() => setConfirmReopen(true)}
-        >
-          {reopen.isPending ? "Reopening…" : "Reopen finalized"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            disabled={publish.isPending}
+            onClick={() => setConfirmPublish(true)}
+          >
+            {publish.isPending ? "Publishing…" : "Publish grades"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={reopen.isPending}
+            onClick={() => setConfirmReopen(true)}
+          >
+            {reopen.isPending ? "Reopening…" : "Reopen finalized"}
+          </Button>
+        </div>
       </div>
 
       <ConfirmDialog
         open={confirmReopen}
         onOpenChange={setConfirmReopen}
-        title="Reopen finalized grades?"
-        description={
-          selectedTerm
-            ? `Every finalized grade in ${selectedTerm.name} returns to Draft so a corrected import can replace it. Those grades leave the student and parent dashboards until they are finalized again.`
-            : "Every finalized grade in the school returns to Draft so a corrected import can replace it. Use the term filter in the header to limit this to one term."
-        }
-        confirmLabel="Reopen grades"
+        title="Reopen every finalized grade?"
+        description="Every finalized grade in the school returns to Draft, whatever its term, so a corrected import can replace it. Those grades leave the student and parent dashboards until they are published again."
+        confirmLabel="Reopen all grades"
         pending={reopen.isPending}
         onConfirm={() =>
-          reopen.mutate(
-            { term: termId ?? undefined },
-            { onSuccess: () => setConfirmReopen(false) }
-          )
+          reopen.mutate(undefined, {
+            onSuccess: () => setConfirmReopen(false),
+          })
+        }
+      />
+
+      <ConfirmDialog
+        open={confirmPublish}
+        onOpenChange={setConfirmPublish}
+        title="Publish every draft grade?"
+        description="Every draft or submitted grade is finalized, so the dashboards, analytics and risk scores read it. This bulk action sends no grade-posted notification; use the per-row Finalize button when a family has to be told."
+        confirmLabel="Publish all grades"
+        pending={publish.isPending}
+        onConfirm={() =>
+          publish.mutate(undefined, {
+            onSuccess: () => setConfirmPublish(false),
+          })
         }
       />
 
@@ -282,11 +304,23 @@ export function AdminGradesPage() {
             <ErrorNote message={normalizeApiError(reopen.error).message} />
           ) : null}
 
+          {publish.isError ? (
+            <ErrorNote message={normalizeApiError(publish.error).message} />
+          ) : null}
+
           {reopen.isSuccess ? (
             <p role="status" className="text-sm text-muted-foreground">
               Reopened {formatCount(reopen.data.reopened)} finalized{" "}
               {reopen.data.reopened === 1 ? "grade" : "grades"}. They are Draft
               again and a corrected import can replace them.
+            </p>
+          ) : null}
+
+          {publish.isSuccess ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Published {formatCount(publish.data.published)}{" "}
+              {publish.data.published === 1 ? "grade" : "grades"}. The
+              dashboards, analytics and risk scores read finalized grades.
             </p>
           ) : null}
 
