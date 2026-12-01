@@ -121,8 +121,14 @@ path too. It never prints a password.
 `--finalize-grades` publishes the imported Term 1 grades (draft ->
 finalized) so the risk and recommendation surfaces read them. It bypasses
 the normal admin finalize action and its notifications, so use it on a test
-deployment only. Finalizing is not enough on its own: the risk scores are a
-separate computation, so run it once after the import:
+deployment only.
+
+The risk scores themselves are derived data: no import writes them. Publishing
+grades -- the bulk **Publish grades** action, the per-row **Finalize** button,
+or `--finalize-grades` from the CLI -- recomputes the affected terms, and a
+completed attendance import recomputes its term too, because attendance feeds
+the absence inputs. The admin risk distribution therefore fills in without a
+shell. The manual command stays available for a run outside those events:
 
 ```powershell
 python manage.py train_risk_model
@@ -130,10 +136,15 @@ python manage.py run_risk_computation
 ```
 
 The first command stores the decision-tree model in the database, so it
-survives a redeploy; the second scores every active learner. The learners
-with Term 1 rows score `low` (no mark in the set is below 80). The rest have
-no finalized grade, so they score `insufficient_data` -- the engine refuses
-to invent a risk level.
+survives a redeploy; the second scores every active learner. The manual
+command still processes a completed quarter only; the automatic runs may score
+a term whose calendar is still open, using the data present so far. Learners
+with no finalized grade in the term score `insufficient_data` -- the engine
+refuses to invent a risk level.
+
+Every score is filed under the term of the grading period it was computed
+from, not the learner's enrollment term, so the header term filter reads the
+same term the score belongs to.
 
 What each role can reach with the client data:
 

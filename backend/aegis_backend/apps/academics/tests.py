@@ -867,6 +867,28 @@ class GradeFinalizeActionTest(AcademicsTestBase):
         self.grade1.refresh_from_db()
         self.assertEqual(self.grade1.status, Grade.StatusChoices.FINALIZED)
 
+    def test_finalizing_rescores_the_learner_and_survives_a_risk_failure(self):
+        """
+        The risk recompute is derived work: a failure in it must not undo the
+        publication or the notification.
+        """
+        self.grade1.status = Grade.StatusChoices.SUBMITTED
+        self.grade1.save()
+
+        with mock.patch(
+            "ai_engine.risk_computation.recompute_for_grade",
+            side_effect=RuntimeError("risk engine down"),
+        ) as recompute:
+            response = self.client.post(
+                f"/api/v1/academics/grades/{self.grade1.id}/finalize/",
+                format="json",
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        recompute.assert_called_once()
+        self.grade1.refresh_from_db()
+        self.assertEqual(self.grade1.status, Grade.StatusChoices.FINALIZED)
+
     def test_finalize_draft_grade_fails(self):
         response = self.client.post(
             f"/api/v1/academics/grades/{self.grade1.id}/finalize/",
@@ -1091,6 +1113,51 @@ class GradeBulkPublishTest(AcademicsTestBase):
 
         self.grade1.refresh_from_db()
         self.assertEqual(self.grade1.status, Grade.StatusChoices.DRAFT)
+
+    def test_publishing_with_nothing_to_publish_still_refreshes_the_scores(self):
+        """
+        Publishing is also the refresh button: an admin whose grades are all
+        published already can press it to recompute the distribution.
+        """
+        self.grade1.status = Grade.StatusChoices.FINALIZED
+        self.grade1.save()
+        self.grade2.status = Grade.StatusChoices.FINALIZED
+        self.grade2.save()
+
+        with mock.patch(
+            "ai_engine.risk_computation.schedule_recompute_for_terms",
+            return_value=None,
+        ) as recompute:
+            response = self.client.post(
+                "/api/v1/academics/grades/publish/", format="json"
+            )
+
+        self.assertEqual(response.data["published"], 0)
+        recompute.assert_called_once()
+        self.assertEqual(
+            set(recompute.call_args.args[0]),
+            {self.term1.id, self.term2.id},
+        )
+
+    def test_publishing_refreshes_the_risk_scores_for_its_terms(self):
+        """
+        Risk scores are derived from published grades, and this deployment has
+        no shell to run the command. Publishing is therefore the trigger.
+        """
+        with mock.patch(
+            "ai_engine.risk_computation.schedule_recompute_for_terms",
+            return_value=None,
+        ) as recompute:
+            response = self.client.post(
+                "/api/v1/academics/grades/publish/", format="json"
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        recompute.assert_called_once()
+        self.assertEqual(
+            set(recompute.call_args.args[0]),
+            {self.term1.id, self.term2.id},
+        )
 
 
 class GradeTermBackfillMigrationTest(AcademicsTestBase):

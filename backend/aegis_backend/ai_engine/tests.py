@@ -29,6 +29,7 @@ from apps.accounts.models import (
 )
 from apps.academics.models import (
     AcademicYear,
+    AcademicTerm,
     Enrollment,
     GradeLevel,
     Section,
@@ -1655,3 +1656,125 @@ class RunRiskComputationCommandTest(AIEngineTestBase):
         )
         # No student was skipped by an exception.
         self.assertIn("processed", out.getvalue())
+
+
+# ---------------------------------------------------------------------------
+# Automatic risk computation
+# ---------------------------------------------------------------------------
+
+
+class AutomaticRiskComputationTest(AIEngineTestBase):
+    """
+    Risk scores are derived data: analytics reads them, no import writes them.
+
+    The management command was the only writer, so a deployment with no shell
+    showed an empty distribution however complete the imported data was. These
+    cover the shared computation, including a period whose calendar has not
+    ended yet, and the attendance-import hook.
+    """
+
+    def _open_period(self):
+        term = AcademicTerm.objects.create(
+            name="Term 1",
+            academic_year=self.academic_year.name,
+            start_date=date(2099, 6, 1),
+            end_date=date(2099, 12, 31),
+            is_active=True,
+        )
+        period = GradingPeriod.objects.create(
+            academic_year=self.academic_year,
+            name="Term 1",
+            order=1,
+            start_date=date(2099, 6, 1),
+            end_date=date(2099, 12, 31),
+            academic_term=term,
+        )
+        for offset in range(5):
+            AttendanceRecord.objects.create(
+                student=self.student_profile,
+                section=self.section,
+                date=date(2099, 6, 1) + timedelta(days=offset),
+                status="present",
+                recorded_by=self.faculty_profile,
+            )
+        self.add_grades(
+            self.student_profile,
+            [
+                (self.sa_math, period, Decimal("90")),
+                (self.sa_eng, period, Decimal("88")),
+            ],
+        )
+        return term, period
+
+    def test_it_scores_a_period_that_has_not_ended(self):
+        term, period = self._open_period()
+        self.assertGreater(period.end_date, date.today())
+
+        from ai_engine.risk_computation import compute_period_risk
+
+        result = compute_period_risk(period, students=[self.student_profile])
+
+        self.assertEqual(result["processed"], 1)
+        self.assertEqual(result["held"], 0)
+        score = RiskScore.objects.get(student=self.student_profile, term=term)
+        self.assertEqual(score.computation_status, "ready")
+
+    def test_it_files_the_score_under_the_period_term(self):
+        """
+        A learner's enrollment term is not the term being scored.
+
+        Before the explicit term, every score inherited the profile's term (or
+        the school's active one), so a Term 1 computation landed under Term 2
+        and the Term 1 filter showed nothing.
+        """
+        term, period = self._open_period()
+        other_term = AcademicTerm.objects.create(
+            name="Term 9", academic_year="2098-2099"
+        )
+        self.student_profile.term = other_term
+        self.student_profile.save(update_fields=["term"])
+
+        from ai_engine.risk_computation import compute_period_risk
+
+        compute_period_risk(period, students=[self.student_profile])
+
+        score = RiskScore.objects.get(student=self.student_profile)
+        self.assertEqual(score.term_id, term.id)
+
+    def test_a_period_without_published_grades_is_skipped(self):
+        term = AcademicTerm.objects.create(
+            name="Term 4", academic_year=self.academic_year.name
+        )
+        GradingPeriod.objects.create(
+            academic_year=self.academic_year,
+            name="Term 4",
+            order=4,
+            start_date=date(2099, 1, 1),
+            end_date=date(2099, 3, 1),
+            academic_term=term,
+        )
+
+        from ai_engine.risk_computation import recompute_for_terms
+
+        self.assertEqual(recompute_for_terms([term.id]), [])
+        self.assertEqual(RiskScore.objects.count(), 0)
+
+    def test_only_attendance_imports_trigger_a_recompute(self):
+        """
+        A grade import lands as draft, and the engine reads published grades
+        only, so recomputing on it would store `insufficient_data` rows.
+        """
+        from apps.data_import.models import ImportJob
+        from ai_engine.risk_computation import recompute_after_import
+
+        term, _period = self._open_period()
+
+        attendance_job = ImportJob(import_type="attendance", term_id=str(term.id))
+        recompute_after_import(attendance_job)
+        self.assertGreater(RiskScore.objects.filter(term=term).count(), 0)
+
+        RiskScore.objects.all().delete()
+
+        grades_job = ImportJob(import_type="grades", term_id=str(term.id))
+        recompute_after_import(grades_job)
+        self.assertEqual(RiskScore.objects.count(), 0)

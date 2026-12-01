@@ -141,6 +141,13 @@ def process_records(job, records, headers):
 
         audit_successful_import(job)
 
+        # Attendance feeds the risk engine's absence inputs, so a completed
+        # attendance import refreshes the scores the dashboards read. Grades
+        # do not: an import lands as draft and the engine ignores drafts.
+        from ai_engine.risk_computation import safe_recompute_after_import
+
+        safe_recompute_after_import(job)
+
 
 def process_job(job_id, headers):
     """

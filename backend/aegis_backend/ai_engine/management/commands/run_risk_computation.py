@@ -20,17 +20,8 @@ import logging
 
 from django.core.management.base import BaseCommand
 
-from ai_engine.quarterly_risk import (
-    build_prediction,
-    compute_quarter_inputs,
-    held_result,
-    load_model_for_quarter,
-    model_version_for_quarter,
-    predict,
-    resolve_quarter,
-    score_rule,
-)
-from ai_engine.risk_service import integrate_risk_result
+from ai_engine.quarterly_risk import load_model_for_quarter, resolve_quarter
+from ai_engine.risk_computation import compute_period_risk
 
 logger = logging.getLogger(__name__)
 
@@ -105,87 +96,43 @@ class Command(BaseCommand):
             )
             return
 
-        stored = load_model_for_quarter(quarter.order)
-        if stored is None:
+        if load_model_for_quarter(quarter.order) is None:
             self.stderr.write(
                 f"No active model for Q{quarter.order}. The rule score and "
                 "label will still be computed; the model category and Risk "
                 f"Index stay unavailable. Train one with "
                 f"`manage.py train_risk_model --quarter-id {quarter.id}`."
             )
-            model = None
-            metadata = {}
-        else:
-            model, metadata = stored
 
-        students = StudentProfile.objects.filter(is_active=True)
         self.stdout.write(
             f"Computing Q{quarter.order} ({quarter.name}) of "
-            f"{academic_year.name} for {students.count()} student(s)."
+            f"{academic_year.name} for "
+            f"{StudentProfile.objects.filter(is_active=True).count()} student(s)."
         )
 
-        processed = 0
-        alerts = 0
-        held = 0
         dry_run = options.get("dry_run", False)
+        result = compute_period_risk(
+            quarter, dispatch_notifications=True, dry_run=dry_run
+        )
 
-        for student in students:
-            inputs = compute_quarter_inputs(student, quarter)
-
-            if inputs.get("computation_status") != "ready":
-                held += 1
-                processed += 1
-                if not dry_run:
-                    held_prediction = held_result(
-                        inputs,
-                        "missing required record(s): "
-                        + ", ".join(inputs.get("missing") or []),
-                    )
-                    integrate_risk_result(
-                        student,
-                        held_prediction,
-                        model_version=held_prediction["model_version"],
-                        feature_snapshot=inputs,
-                        dispatch_notifications=False,
-                    )
-                continue
-
-            rule = score_rule(inputs)
-            if model is None:
-                model_result = {
-                    "model_status": "unavailable",
-                    "reason": "no_model_for_quarter",
-                    "model_version": model_version_for_quarter(quarter.order),
-                }
-            else:
-                model_result = predict(model, metadata, inputs)
-
-            prediction = build_prediction(inputs, rule, model_result)
-            processed += 1
-
-            if dry_run:
+        if dry_run:
+            for row in result["dry_run_rows"]:
+                prediction = row["prediction"]
+                explanation = prediction.get("explanation") or {}
+                rule = explanation.get("rule") or {}
+                model_result = explanation.get("model") or {}
                 self.stdout.write(
-                    f"  (dry-run) {student.user.get_full_name()}: "
-                    f"rule={rule['label']} S={rule['score']} "
+                    f"  (dry-run) {row['name']}: "
+                    f"rule={rule.get('label')} S={rule.get('score')} "
                     f"model={model_result.get('category')} "
                     f"index={model_result.get('index')} "
                     f"source={prediction['category_source']}"
                 )
-                continue
-
-            result = integrate_risk_result(
-                student,
-                prediction,
-                model_version=prediction["model_version"],
-                feature_snapshot=inputs,
-                dispatch_notifications=True,
-            )
-            if result.state_changed:
-                alerts += 1
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Done Q{quarter.order}: {processed} processed, {alerts} "
-                f"actionable alerts, {held} held for missing required records."
+                f"Done Q{quarter.order}: {result['processed']} processed, "
+                f"{result['alerts']} actionable alerts, {result['held']} held "
+                "for missing required records."
             )
         )

@@ -241,7 +241,7 @@ export function AdminGradesPage() {
         open={confirmPublish}
         onOpenChange={setConfirmPublish}
         title="Publish every draft grade?"
-        description="Every draft or submitted grade is finalized, so the dashboards, analytics and risk scores read it. This bulk action sends no grade-posted notification; use the per-row Finalize button when a family has to be told."
+        description="Every draft or submitted grade is finalized, so the dashboards, analytics and risk scores read it. The risk distribution is recomputed from the published grades and lands a few seconds later. This bulk action sends no grade-posted notification; use the per-row Finalize button when a family has to be told."
         confirmLabel="Publish all grades"
         pending={publish.isPending}
         onConfirm={() =>

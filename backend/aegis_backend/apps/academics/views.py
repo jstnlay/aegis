@@ -941,6 +941,13 @@ class GradeViewSet(viewsets.ModelViewSet):
             link=f"/academics/grades/{grade.id}",
         )
 
+        # One published grade changes one learner's inputs, so only that
+        # learner is rescored. Failures are logged, never raised: publishing
+        # the grade must not depend on the risk engine.
+        from ai_engine.risk_computation import safe_recompute_for_grade
+
+        safe_recompute_for_grade(grade)
+
         output = GradeSerializer(grade, context={"request": request})
         return Response(output.data)
 
@@ -990,15 +997,31 @@ class GradeViewSet(viewsets.ModelViewSet):
         The list filters scope it (``?term=...``); without one every
         unpublished grade is finalized.
         """
-        qs = self.get_queryset().exclude(
-            status=Grade.StatusChoices.FINALIZED
-        )
+        base = self.get_queryset()
         term_id = request.query_params.get("term")
         if term_id:
-            qs = qs.filter(term_id=term_id)
-        published = qs.update(
-            status=Grade.StatusChoices.FINALIZED, updated_at=timezone.now()
+            base = base.filter(term_id=term_id)
+        published = (
+            base.exclude(status=Grade.StatusChoices.FINALIZED).update(
+                status=Grade.StatusChoices.FINALIZED, updated_at=timezone.now()
+            )
         )
+        # The terms that now hold published grades, read back from the same
+        # scope. Taking them from the rows about to change would miss the case
+        # where everything was already published and the admin only wants the
+        # risk scores refreshed.
+        term_ids = set(
+            base.filter(
+                status=Grade.StatusChoices.FINALIZED, score__isnull=False
+            ).values_list("term_id", flat=True)
+        )
+        # Risk scores are derived from published grades. A deployment with no
+        # shell had no way to refresh them, so the distribution stayed empty
+        # however complete the import was. The recompute runs on a worker
+        # thread: three terms of learners is longer than a request may stay open.
+        from ai_engine.risk_computation import schedule_recompute_for_terms
+
+        schedule_recompute_for_terms(term_ids)
         return Response({"published": published})
 
     @action(detail=False, methods=["post"], url_path="batch-import")

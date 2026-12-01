@@ -211,10 +211,11 @@ def _prior_state(alert) -> dict | None:
 def integrate_risk_result(
     student_profile,
     prediction: dict,
-    *, 
+    *,
     model_version: str = "v1",
     feature_snapshot: dict | None = None,
     dispatch_notifications: bool = True,
+    term=None,
 ) -> RiskStateResult:
     """
     Integrate a single student's risk prediction into RiskScore + RiskAlert.
@@ -225,6 +226,10 @@ def integrate_risk_result(
         model_version: model version identifier
         feature_snapshot: feature dict used for computation
         dispatch_notifications: whether to dispatch notifications
+        term: the term the computation belongs to. Defaults to the student's
+            own term, then the school's active term. A caller that computed a
+            specific grading period passes that period's term, so a Term 2
+            score is never filed under the term the learner was enrolled in.
 
     Returns:
         RiskStateResult describing what happened.
@@ -299,11 +304,13 @@ def integrate_risk_result(
     explanation["alert_decision"] = decision
     alert_factors = _alert_factors(prediction, decision)
 
-    # Every computation belongs to exactly one term: the student's current
-    # term when set, else the school's active term. Analytics filters on it.
+    # Every computation belongs to exactly one term: the term the caller
+    # computed, else the student's current term, else the school's active one.
+    # Analytics filters on it, so a batch for Term 2 must not inherit a
+    # learner's Term 1 enrollment tag.
     from apps.academics.models import AcademicTerm
 
-    term = student_profile.term or AcademicTerm.get_active()
+    term = term or student_profile.term or AcademicTerm.get_active()
 
     # --- Always store RiskScore (history) ---
     risk_score_obj = RiskScore.objects.create(
