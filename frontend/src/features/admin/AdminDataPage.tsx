@@ -188,10 +188,25 @@ function ImportsCard() {
       key: "rows",
       header: "Rows",
       cell: (job) => (
-        <span className="text-sm text-muted-foreground">
-          {job.processed_rows} of {job.total_rows}
-          {job.error_rows > 0 ? ` · ${job.error_rows} failed` : ""}
-        </span>
+        <div className="text-sm">
+          <span className="text-muted-foreground">
+            {job.processed_rows} of {job.total_rows}
+            {job.error_rows > 0 ? ` · ${job.error_rows} failed` : ""}
+          </span>
+          {/*
+            A failed job otherwise reads as an unexplained "0 of 0". The reason
+            is already on the job (the same one the faculty screen shows); it
+            was only rendered after "Row results", so the admin saw none.
+          */}
+          {job.error_log[0]?.message ? (
+            <div
+              className="mt-0.5 max-w-sm text-xs text-destructive"
+              title={job.error_log[0].message}
+            >
+              {job.error_log[0].message}
+            </div>
+          ) : null}
+        </div>
       ),
     },
     {

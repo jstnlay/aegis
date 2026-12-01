@@ -82,6 +82,12 @@ The imported grades land as `draft`, like every import: finalizing is an
 administrator action (`POST /api/v1/academics/grades/{id}/finalize/`), and
 the risk engine reads finalized grades only.
 
+A finalized grade is locked against every write path, the importer included.
+To correct one, open *Admin -> Grades*, pick the term in the header, and
+choose **Reopen finalized**: that term's finalized grades return to `draft`
+and the corrected file imports over them. Finalize them again afterwards --
+reopening takes them off the student and parent dashboards until you do.
+
 ## Signing in as each role
 
 The import creates the learner accounts but discards their generated
@@ -207,7 +213,8 @@ already built it, so `migrate` is only a no-op safety net here), the roster
 before the grades, credentials and publication last. Do not re-run
 `import_client_datasets` after `--finalize-grades`: the importer refuses to
 overwrite a finalized grade, so the second import reports those rows as
-errors.
+errors. Reopen the published term on *Admin -> Grades* first if the corrected
+file has to replace grades that were already finalized.
 
 This is a one-time load. The Render build does not import the workbooks on
 purpose -- every deploy would hit the finalized-grade lock once the grades

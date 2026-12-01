@@ -688,7 +688,7 @@ class GradeViewSet(viewsets.ModelViewSet):
             # TC-FAC-12: another faculty's grade is refused by the object
             # check, which requires the unscoped queryset below.
             return [IsFacultyOwnerOfGrade()]
-        if self.action in ("finalize",):
+        if self.action in ("finalize", "reopen"):
             return [IsAdminUser()]
         return [IsAdminOrReadOnly()]
 
@@ -943,6 +943,34 @@ class GradeViewSet(viewsets.ModelViewSet):
 
         output = GradeSerializer(grade, context={"request": request})
         return Response(output.data)
+
+    @action(
+        detail=False,
+        methods=["post"],
+        permission_classes=[IsAdminUser],
+        url_path="reopen",
+    )
+    @transaction.atomic
+    def reopen(self, request):
+        """
+        POST /grades/reopen/ — return finalized grades to draft.
+
+        ``finalize`` had no inverse: an import that had already been published
+        said "Reopen it before importing a change" and there was nothing to
+        click, so the only way back was a shell on the host. The list filters
+        scope the correction (``?term=...``, ``?grading_period=...``, ...), so
+        an administrator reopens the term they are fixing, not the whole
+        school. Reopening is silent by design: the rows leave the student and
+        parent dashboards until they are finalized again.
+        """
+        qs = self.get_queryset().filter(status=Grade.StatusChoices.FINALIZED)
+        term_id = request.query_params.get("term")
+        if term_id:
+            qs = qs.filter(term_id=term_id)
+        reopened = qs.update(
+            status=Grade.StatusChoices.DRAFT, updated_at=timezone.now()
+        )
+        return Response({"reopened": reopened})
 
     @action(detail=False, methods=["post"], url_path="batch-import")
     def batch_import(self, request):

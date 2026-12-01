@@ -15,12 +15,13 @@ import {
   useAuditLogs,
   useGradeLevelComparison,
   useImportJobs,
+  useReopenGrades,
   useRiskDistribution,
   useSchoolWideMetrics,
 } from "@/features/admin/api"
 
 vi.mock("@/lib/api", () => ({
-  apiClient: { get: vi.fn() },
+  apiClient: { get: vi.fn(), post: vi.fn() },
 }))
 
 vi.mock("@/lib/pagination", () => ({
@@ -196,6 +197,7 @@ describe("admin list clients use the paginated envelope", () => {
           total_rows: 500,
           processed_rows: 0,
           error_rows: 0,
+          error_log: [],
           created_at: "2026-01-01T00:00:00Z",
           completed_at: null,
           record_summary: { success: 0, error: 0, skipped: 0 },
@@ -237,6 +239,30 @@ describe("admin list clients use the paginated envelope", () => {
     expect(url).toContain("search=Cruz")
     expect(url).toContain("start_time=")
     expect(url).toContain("end_time=")
+  })
+})
+
+describe("admin grade reopening", () => {
+  it("scopes the reopen to the selected term", async () => {
+    /*
+     * The importer refuses to overwrite a finalized grade, so a correction
+     * has to reopen it first. The term is the scope: reopening the whole
+     * school to fix one term would take every published grade off the
+     * student and parent dashboards.
+     */
+    const mockedPost = vi.mocked(apiClient.post)
+    mockedPost.mockResolvedValueOnce({ data: { reopened: 2 } })
+
+    const { result } = renderHook(() => useReopenGrades(), {
+      wrapper: createWrapper(),
+    })
+    result.current.mutate({ term: "term-1" })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(mockedPost).toHaveBeenCalledWith(
+      "/academics/grades/reopen/?term=term-1"
+    )
+    expect(result.current.data?.reopened).toBe(2)
   })
 })
 

@@ -102,4 +102,38 @@ describe("AdminDataPage import type", () => {
     expect(body.get("import_type")).toBe("students")
     expect(body.get("term_id")).toBe("term-1")
   })
+
+  it("shows why a job failed without opening its row results", async () => {
+    mockedFetchAllPages.mockResolvedValue({
+      count: 1,
+      results: [
+        {
+          id: "job-9",
+          uploaded_by: { id: "u1", name: "QA Admin" },
+          file_name: "GRADE-7.xlsx",
+          import_type: "grades",
+          status: "failed",
+          total_rows: 120,
+          processed_rows: 0,
+          error_rows: 120,
+          error_log: [
+            {
+              code: "FINALIZED_GRADE_LOCKED",
+              message:
+                "This grade is finalized and cannot be imported. Reopen it before importing a change.",
+            },
+          ],
+          created_at: "2026-01-01T00:00:00Z",
+          completed_at: "2026-01-01T00:01:00Z",
+          record_summary: { success: 0, error: 120, skipped: 0 },
+        },
+      ],
+    })
+
+    renderPage()
+
+    expect(
+      await screen.findByText(/this grade is finalized/i)
+    ).toBeInTheDocument()
+  })
 })

@@ -22,6 +22,7 @@ from apps.accounts.models import (
     StudentProfile,
 )
 from apps.academics.models import (
+    AcademicTerm,
     AcademicYear,
     Enrollment,
     Grade,
@@ -912,6 +913,101 @@ class GradeFinalizeActionTest(AcademicsTestBase):
     def _get_token(user):
         from rest_framework_simplejwt.tokens import RefreshToken
         return str(RefreshToken.for_user(user).access_token)
+
+
+# ===========================================================================
+# API tests — Grade reopen action
+# ===========================================================================
+
+
+class GradeReopenActionTest(AcademicsTestBase):
+    """
+    `finalize` is reversible, so a published import can be corrected.
+
+    The import path refuses to overwrite a finalized grade, and its message
+    tells the reader to reopen it. Before this action there was no way to: the
+    only path back to draft was a shell on the host, which the deployed demo
+    does not have.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.term1 = AcademicTerm.objects.create(
+            name="Term 1", academic_year="2025-2026"
+        )
+        self.term2 = AcademicTerm.objects.create(
+            name="Term 2", academic_year="2025-2026"
+        )
+        self.grade1.term = self.term1
+        self.grade1.status = Grade.StatusChoices.FINALIZED
+        self.grade1.save()
+
+        self.grade2 = Grade.objects.create(
+            student=self.student_profile,
+            subject_assignment=self.sa_science,
+            grading_period=self.gp2,
+            score=Decimal("90.00"),
+            encoded_by=self.faculty2_profile,
+            term=self.term2,
+            status=Grade.StatusChoices.FINALIZED,
+        )
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {self._get_token(self.admin_user)}"
+        )
+
+    @staticmethod
+    def _get_token(user):
+        from rest_framework_simplejwt.tokens import RefreshToken
+        return str(RefreshToken.for_user(user).access_token)
+
+    def test_it_reopens_only_the_selected_term(self):
+        response = self.client.post(
+            f"/api/v1/academics/grades/reopen/?term={self.term1.id}",
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["reopened"], 1)
+
+        self.grade1.refresh_from_db()
+        self.grade2.refresh_from_db()
+        self.assertEqual(self.grade1.status, Grade.StatusChoices.DRAFT)
+        self.assertEqual(self.grade2.status, Grade.StatusChoices.FINALIZED)
+
+    def test_without_a_term_it_reopens_every_finalized_grade(self):
+        response = self.client.post(
+            "/api/v1/academics/grades/reopen/", format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["reopened"], 2)
+
+        self.grade1.refresh_from_db()
+        self.assertEqual(self.grade1.status, Grade.StatusChoices.DRAFT)
+
+    def test_a_draft_grade_is_left_alone(self):
+        self.grade1.status = Grade.StatusChoices.DRAFT
+        self.grade1.save()
+
+        response = self.client.post(
+            "/api/v1/academics/grades/reopen/", format="json"
+        )
+        self.assertEqual(response.data["reopened"], 1)
+
+        self.grade1.refresh_from_db()
+        self.grade2.refresh_from_db()
+        self.assertEqual(self.grade1.status, Grade.StatusChoices.DRAFT)
+        self.assertEqual(self.grade2.status, Grade.StatusChoices.DRAFT)
+
+    def test_faculty_cannot_reopen(self):
+        self.client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {self._get_token(self.faculty_user)}"
+        )
+        response = self.client.post(
+            "/api/v1/academics/grades/reopen/", format="json"
+        )
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.grade1.refresh_from_db()
+        self.assertEqual(self.grade1.status, Grade.StatusChoices.FINALIZED)
 
 
 # ===========================================================================

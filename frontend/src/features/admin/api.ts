@@ -562,6 +562,29 @@ export function useFinalizeGrade() {
   })
 }
 
+/**
+ * Reopen finalized grades. `POST /academics/grades/reopen/`.
+ *
+ * The inverse of `finalize`. A finalized grade is locked against every write
+ * path, the grade importer included, so a correction has to reopen it first.
+ * The selected term scopes the change; without a term every finalized grade
+ * is reopened.
+ */
+export function useReopenGrades() {
+  const queryClient = useQueryClient()
+  return useMutation<{ reopened: number }, Error, { term?: string }>({
+    mutationFn: async ({ term }) => {
+      const { data } = await apiClient.post<{ reopened: number }>(
+        `/academics/grades/reopen/${term ? `?term=${term}` : ""}`
+      )
+      return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin", "grades"] })
+    },
+  })
+}
+
 /* ========================================================================== */
 /* §3 Attendance — read-only oversight for admin                              */
 /* ========================================================================== */
@@ -1092,6 +1115,8 @@ export interface ImportJobSummary {
   total_rows: number
   processed_rows: number
   error_rows: number
+  /** The job-level reason. Row-level messages live in `records`. */
+  error_log: Array<{ code: string; message: string }>
   created_at: string
   completed_at: string | null
   record_summary: { success: number; error: number; skipped: number }
@@ -1099,7 +1124,6 @@ export interface ImportJobSummary {
 
 export interface ImportJobDetail extends ImportJobSummary {
   file_type: string
-  error_log: Array<{ code: string; message: string }>
   records: Array<{
     id: string
     row_number: number

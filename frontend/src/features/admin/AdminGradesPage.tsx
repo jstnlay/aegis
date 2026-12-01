@@ -10,6 +10,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table"
 import { useDataTablePagination } from "@/components/ui/data-table-pagination"
 import { ErrorNote } from "@/components/feedback/Feedback"
@@ -26,8 +27,10 @@ import {
   GRADE_STATUS_LABELS,
   useAdminGrades,
   useFinalizeGrade,
+  useReopenGrades,
   type AdminGrade,
 } from "@/features/admin/api"
+import { useTermFilter } from "@/features/terms/TermFilter"
 import { normalizeApiError } from "@/lib/error"
 import { formatCount } from "@/lib/metric-format"
 
@@ -47,7 +50,9 @@ import { formatCount } from "@/lib/metric-format"
  *
  * Finalizing dispatches GRADE_POSTED to the student and their linked parents,
  * which is why the operation is offered as a deliberate action rather than a
- * bulk one.
+ * bulk one. Reopening is its inverse and is scoped to the header's term: it is
+ * the only way a corrected import can replace a grade that was already
+ * published.
  */
 /** A stable empty-array identity, so the `useMemo` below can depend on it. */
 const EMPTY_GRADES: readonly AdminGrade[] = []
@@ -55,9 +60,13 @@ const EMPTY_GRADES: readonly AdminGrade[] = []
 export function AdminGradesPage() {
   const [status, setStatus] = useState<AdminGrade["status"] | "all">("all")
   const [search, setSearch] = useState("")
+  const [confirmReopen, setConfirmReopen] = useState(false)
 
+  const { termId, terms } = useTermFilter()
   const gradesQuery = useAdminGrades()
   const finalize = useFinalizeGrade()
+  const reopen = useReopenGrades()
+  const selectedTerm = terms.find((term) => term.id === termId)
 
   const grades = useMemo(
     () => gradesQuery.data ?? EMPTY_GRADES,
@@ -175,20 +184,50 @@ export function AdminGradesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-3">
-          <ClipboardCheck
-            className="size-5 text-muted-foreground"
-            aria-hidden="true"
-          />
-          <h2 className="text-2xl font-bold text-foreground">Grades</h2>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-3">
+            <ClipboardCheck
+              className="size-5 text-muted-foreground"
+              aria-hidden="true"
+            />
+            <h2 className="text-2xl font-bold text-foreground">Grades</h2>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Every grade record across the school. {formatCount(pendingCount)}{" "}
+            submitted {pendingCount === 1 ? "grade is" : "grades are"} awaiting
+            finalization.
+          </p>
         </div>
-        <p className="text-sm text-muted-foreground">
-          Every grade record across the school. {formatCount(pendingCount)}{" "}
-          submitted {pendingCount === 1 ? "grade is" : "grades are"} awaiting
-          finalization.
-        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={reopen.isPending}
+          onClick={() => setConfirmReopen(true)}
+        >
+          {reopen.isPending ? "Reopening…" : "Reopen finalized"}
+        </Button>
       </div>
+
+      <ConfirmDialog
+        open={confirmReopen}
+        onOpenChange={setConfirmReopen}
+        title="Reopen finalized grades?"
+        description={
+          selectedTerm
+            ? `Every finalized grade in ${selectedTerm.name} returns to Draft so a corrected import can replace it. Those grades leave the student and parent dashboards until they are finalized again.`
+            : "Every finalized grade in the school returns to Draft so a corrected import can replace it. Use the term filter in the header to limit this to one term."
+        }
+        confirmLabel="Reopen grades"
+        pending={reopen.isPending}
+        onConfirm={() =>
+          reopen.mutate(
+            { term: termId ?? undefined },
+            { onSuccess: () => setConfirmReopen(false) }
+          )
+        }
+      />
 
       <Card>
         <CardHeader>
@@ -237,6 +276,18 @@ export function AdminGradesPage() {
 
           {finalize.isError ? (
             <ErrorNote message={normalizeApiError(finalize.error).message} />
+          ) : null}
+
+          {reopen.isError ? (
+            <ErrorNote message={normalizeApiError(reopen.error).message} />
+          ) : null}
+
+          {reopen.isSuccess ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              Reopened {formatCount(reopen.data.reopened)} finalized{" "}
+              {reopen.data.reopened === 1 ? "grade" : "grades"}. They are Draft
+              again and a corrected import can replace them.
+            </p>
           ) : null}
 
           <DataTable
