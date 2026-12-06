@@ -14,3 +14,13 @@
 #
 # Development only. A production deployment points REDIS_URL at a real Redis.
 fakeredis>=2.40
+
+# Makes a failing test readable when the suite runs in parallel.
+#
+# `scripts/run_tests.py` hands whole test-case classes to worker processes and
+# collects the results back through a pipe. A traceback is not picklable, so
+# without this package the first failing test aborts the whole run with
+# "cannot pickle 'traceback' object" instead of naming the test that failed.
+# Django documents it as the fix for exactly that; it is a test-only helper and
+# is never imported by application code.
+tblib>=3,<4

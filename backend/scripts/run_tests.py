@@ -27,11 +27,18 @@ is spent in a different place. It cost a full afternoon to trace once.
 This script makes that state unreachable: it sets the settings module in the
 environment before Django starts, so no entry point can select anything else.
 
-    python scripts/run_tests.py                    # whole suite
+It also runs the suite in parallel by default. The suite is dominated by
+per-test fixture construction, so spreading whole test-case classes over the
+machine's cores is the difference between a long coffee break and a short one;
+Django clones the in-memory database per worker (``setup_worker_connection``),
+so the workers stay isolated. Pass an explicit ``--parallel`` to override:
+
+    python scripts/run_tests.py                    # whole suite, one worker per core
     python scripts/run_tests.py apps.audit         # one app
     python scripts/run_tests.py apps.audit core -v 2
+    python scripts/run_tests.py --parallel 1       # serial, for debugging
 
-Any argument is passed straight through to ``manage.py test``.
+Any other argument is passed straight through to ``manage.py test``.
 """
 
 import os
@@ -48,6 +55,11 @@ def main(argv):
     argv = list(argv)
     if not any(arg.startswith("--settings") for arg in argv):
         argv += [f"--settings={TEST_SETTINGS}"]
+    # Whole test-case classes are handed to worker processes; see the module
+    # docstring. `--parallel auto` is one process per core, reduced by Django
+    # when there are fewer classes than cores.
+    if not any(arg.startswith("--parallel") for arg in argv):
+        argv += ["--parallel", "auto"]
 
     env = dict(os.environ)
     env["DJANGO_SETTINGS_MODULE"] = TEST_SETTINGS
