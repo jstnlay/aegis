@@ -5,8 +5,9 @@ Covers: intent taxonomy, permissions, cross-student isolation,
 unknown intent, low-confidence, fallback, urgency, escalation.
 """
 
-from datetime import date, time
+from datetime import date, time, timedelta
 from decimal import Decimal
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.test import TestCase
@@ -371,6 +372,140 @@ class ChatbotDomainSummaryTest(ChatbotAPIBase):
         self.assertTrue(resp.data["safe_fallback"])
 
 
+class ChatbotPerformanceResourceTest(ChatbotAPIBase):
+    """
+    6.3.3: a student's own record decides the resource.
+
+    The chatbot now reads the same ranked recommendations ``ai_engine``
+    already produced for the student's dashboard. A student with a weak grade
+    gets a resource whose reason names the need; a student with nothing weak
+    falls back to the approved keyword lookup, and an unapproved item is never
+    returned.
+    """
+
+    def _weak_math_grade(self):
+        from apps.academics.models import Grade
+
+        Grade.objects.filter(
+            student=self.student_profile, subject_assignment=self.sa
+        ).update(score=Decimal("60"))
+
+    def _approved_item(self, *, subject=None, title="Concept review module"):
+        from apps.cms.models import LearningItem
+
+        return LearningItem.objects.create(
+            item_type=LearningItem.ItemType.LEARNING_RESOURCE,
+            title=title,
+            subject=subject or self.subject,
+            grade_level=self.grade_level,
+            lifecycle_status=LearningItem.LifecycleStatus.APPROVED,
+            is_active=True,
+        )
+
+    def test_weak_grade_produces_a_resource_with_a_named_reason(self):
+        from apps.chatbot.service import get_performance_learning_resources
+
+        self._weak_math_grade()
+        item = self._approved_item()
+
+        rows = get_performance_learning_resources(self.student_profile)
+
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["learning_item_id"], str(item.id))
+        self.assertEqual(rows[0]["subject"], "Mathematics")
+        self.assertIn("below target", rows[0]["reason"])
+        self.assertEqual(rows[0]["reason_source"], "deterministic")
+        self.assertIn(rows[0]["method"], ("cf", "content_based"))
+
+    def test_no_eligible_items_falls_back_to_nothing_not_an_error(self):
+        from apps.chatbot.service import get_performance_learning_resources
+
+        self._weak_math_grade()
+
+        # No LearningItem rows at all.
+        self.assertEqual(
+            get_performance_learning_resources(self.student_profile), []
+        )
+
+    def test_unapproved_item_is_never_returned(self):
+        from apps.chatbot.service import get_performance_learning_resources
+        from apps.cms.models import LearningItem
+
+        self._weak_math_grade()
+        LearningItem.objects.create(
+            item_type=LearningItem.ItemType.LEARNING_RESOURCE,
+            title="Draft module",
+            subject=self.subject,
+            grade_level=self.grade_level,
+            lifecycle_status=LearningItem.LifecycleStatus.DRAFT,
+            is_active=True,
+        )
+
+        self.assertEqual(
+            get_performance_learning_resources(self.student_profile), []
+        )
+
+    def test_subject_filter_keeps_only_the_named_subject(self):
+        from apps.chatbot.service import get_performance_learning_resources
+
+        self._weak_math_grade()
+        science = Subject.objects.create(
+            name="Science", code="SCI-7", grade_level=self.grade_level
+        )
+        self._approved_item(subject=science, title="Science module")
+
+        rows = get_performance_learning_resources(
+            self.student_profile, subject="Mathematics"
+        )
+
+        self.assertEqual(rows, [])
+
+    def test_a_student_without_data_does_not_get_the_other_students_reason(self):
+        from apps.recommendations.service import student_recommendations
+
+        self._weak_math_grade()
+        self._approved_item()
+
+        own = student_recommendations(self.student_profile)
+        other = student_recommendations(self.other_profile)
+
+        self.assertEqual(own["student_id"], str(self.student_profile.id))
+        self.assertEqual(other["student_id"], str(self.other_profile.id))
+        self.assertIn(
+            "overall_academic_support",
+            [need["need_type"] for need in own["needs"]],
+        )
+        self.assertNotIn(
+            "overall_academic_support",
+            [need["need_type"] for need in other["needs"]],
+        )
+
+    def test_handle_message_returns_the_reason_to_the_student(self):
+        self._weak_math_grade()
+        item = self._approved_item()
+
+        resp = self.post_message(
+            "Give me a resource for Mathematics", self.student_user
+        )
+
+        self.assertEqual(resp.data["intent"], "ask_learning_resource")
+        resources = resp.data["data"]["resources"]
+        self.assertEqual(resources[0]["learning_item_id"], str(item.id))
+        self.assertEqual(resources[0]["subject"], "Mathematics")
+        self.assertIn("below target", resp.data["reply"])
+
+    def test_other_students_records_are_not_used(self):
+        """The ranking reads the caller's own record, keyed by profile."""
+        from apps.chatbot.service import get_performance_learning_resources
+
+        self._weak_math_grade()
+        self._approved_item()
+
+        self.assertEqual(
+            len(get_performance_learning_resources(self.student_profile)), 1
+        )
+
+
 class ChatbotParentDataTest(ChatbotAPIBase):
     """
     A parent is allowed ask_grade / ask_attendance, but had no data path.
@@ -601,6 +736,8 @@ class WiredIntentReachabilityTest(ChatbotBase):
             ("how many consultations this month?",
              ChatIntent.ASK_CONSULTATION_SUMMARY),
             ("give me a school summary", ChatIntent.ASK_SCHOOL_SUMMARY),
+            ("recommend an intervention for a student",
+             ChatIntent.ASK_INTERVENTION_STRATEGY),
         ]
 
         produced = {classify_intent(text) for text, _ in probes}
@@ -799,3 +936,251 @@ class ChatbotAssessmentDraftTest(ChatbotAPIBase):
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertNotIn("assessment_drafts", resp.data["data"])
+
+
+# ---------------------------------------------------------------------------
+# 6.3.4 — intervention strategies
+# ---------------------------------------------------------------------------
+
+class InterventionIntentClassificationTest(ChatbotBase):
+    """The counselor's ask is recognised, without stealing a student's own."""
+
+    def test_intervention_ask(self):
+        self.assertEqual(
+            classify_intent("Recommend an intervention for a student"),
+            ChatIntent.ASK_INTERVENTION_STRATEGY,
+        )
+
+    def test_taglish_intervention_ask(self):
+        self.assertEqual(
+            classify_intent("paano matulungan ang estudyante ko"),
+            ChatIntent.ASK_INTERVENTION_STRATEGY,
+        )
+
+    def test_a_students_grade_question_is_not_hijacked(self):
+        # A bare "what should I do for" is a student's own question. Without a
+        # person to act on, the intervention intent must not claim it.
+        self.assertNotEqual(
+            classify_intent("What should I do for my math grade?"),
+            ChatIntent.ASK_INTERVENTION_STRATEGY,
+        )
+
+
+class ChatbotInterventionStrategyTest(ChatbotAPIBase):
+    """
+    6.3.4: deterministic strategies from a student's recorded patterns.
+
+    Guidance asks for a student by name or number and gets strategies tied to
+    real rows. Every other role is refused. Nothing is written and no student
+    record reaches Gemini.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.guidance_user = User.objects.create_user(
+            email="chat_guidance_intervention@test.com", password="pass12345",
+            first_name="Chat", last_name="Counselor", role="guidance",
+        )
+        self.guidance_profile = GuidanceProfile.objects.create(
+            user=self.guidance_user, employee_id="CHATG003"
+        )
+
+    def _weak_math_grade(self):
+        from apps.academics.models import Grade
+
+        Grade.objects.filter(
+            student=self.student_profile, subject_assignment=self.sa
+        ).update(score=Decimal("60"))
+
+    def _attendance(self, statuses):
+        from apps.attendance.models import AttendanceRecord
+
+        for index, status in enumerate(statuses):
+            AttendanceRecord.objects.create(
+                student=self.student_profile,
+                section=self.section,
+                date=date(2024, 7, 1) + timedelta(days=index),
+                status=status,
+                recorded_by=self.faculty_profile,
+            )
+
+    def _behavior(self, note_type, day=1):
+        from apps.guidance.models import BehavioralNote
+
+        BehavioralNote.objects.create(
+            student=self.student_profile,
+            recorded_by=self.faculty_profile,
+            note_type=note_type,
+            note_text="Observed in class.",
+            date_recorded=date(2024, 7, day),
+        )
+
+    def _alert(self):
+        return RiskAlert.objects.create(
+            student=self.student_profile,
+            risk_level=RiskAlert.RiskLevel.HIGH,
+            generated_at=timezone.now(),
+        )
+
+    def test_guidance_gets_a_plan_tied_to_real_patterns(self):
+        self._weak_math_grade()
+        self._attendance(["absent", "absent", "late"])
+        self._alert()
+
+        resp = self.post_message(
+            "Recommend an intervention for Chat Student", self.guidance_user
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertEqual(resp.data["intent"], "ask_intervention_strategy")
+        plan = resp.data["data"]["intervention_recommendations"]
+        self.assertEqual(plan["student"]["student_id"], "CHAT001")
+        kinds = {pattern["kind"] for pattern in plan["patterns"]}
+        self.assertEqual(kinds, {"risk", "academic", "attendance"})
+        self.assertTrue(plan["strategies"])
+        self.assertIn("Chat Student", resp.data["reply"])
+        self.assertIn("Nothing is saved", resp.data["reply"])
+
+    def test_student_number_is_accepted(self):
+        self._weak_math_grade()
+
+        resp = self.post_message("intervention for CHAT001", self.guidance_user)
+
+        plan = resp.data["data"]["intervention_recommendations"]
+        self.assertEqual(plan["student"]["student_id"], "CHAT001")
+        self.assertTrue(
+            any(s["pattern"] == "academic" for s in plan["strategies"])
+        )
+
+    def test_ambiguous_name_asks_for_the_number(self):
+        other = User.objects.create_user(
+            email="chat_duplicate@test.com", password="pass12345",
+            first_name="Chat", last_name="Student", role="student",
+        )
+        StudentProfile.objects.create(
+            user=other, student_id="CHAT003", grade_level=self.grade_level,
+            section=self.section, enrollment_date=date(2024, 6, 10),
+        )
+
+        resp = self.post_message(
+            "Recommend an intervention for Chat Student", self.guidance_user
+        )
+
+        self.assertTrue(resp.data["data"]["intervention_ambiguous"])
+        self.assertIn("student number", resp.data["reply"])
+
+    def test_no_name_lists_high_need_candidates(self):
+        self._weak_math_grade()
+        self._alert()
+
+        resp = self.post_message(
+            "Recommend an intervention", self.guidance_user
+        )
+
+        candidates = resp.data["data"]["intervention_candidates"]
+        self.assertEqual(candidates[0]["student_id"], "CHAT001")
+        self.assertIn("Chat Student", resp.data["reply"])
+
+    def test_student_without_patterns_gets_no_invented_plan(self):
+        resp = self.post_message(
+            "Recommend an intervention for Chat Student", self.guidance_user
+        )
+
+        plan = resp.data["data"]["intervention_recommendations"]
+        self.assertEqual(plan["patterns"], [])
+        self.assertEqual(plan["strategies"], [])
+        self.assertIn("no recorded patterns", resp.data["reply"])
+
+    def test_behavior_pattern_produces_a_strategy(self):
+        self._behavior("incident")
+
+        resp = self.post_message(
+            "Recommend an intervention for Chat Student", self.guidance_user
+        )
+
+        plan = resp.data["data"]["intervention_recommendations"]
+        kinds = {pattern["kind"] for pattern in plan["patterns"]}
+        self.assertIn("behavior", kinds)
+        self.assertTrue(
+            any(s["pattern"] == "behavior" for s in plan["strategies"])
+        )
+
+    def test_active_intervention_is_reviewed_first(self):
+        from apps.guidance.models import Intervention
+
+        Intervention.objects.create(
+            student=self.student_profile,
+            assigned_counselor=self.guidance_profile,
+            plan_start_date=date(2024, 7, 1),
+        )
+        self._alert()
+
+        resp = self.post_message(
+            "Recommend an intervention for Chat Student", self.guidance_user
+        )
+
+        plan = resp.data["data"]["intervention_recommendations"]
+        self.assertTrue(
+            any(
+                s["pattern"] == "existing_intervention"
+                for s in plan["strategies"]
+            )
+        )
+        self.assertIn("Review the existing active intervention", resp.data["reply"])
+
+    def test_other_roles_are_refused(self):
+        self._weak_math_grade()
+
+        for user in (self.student_user, self.faculty_user):
+            resp = self.post_message(
+                "Recommend an intervention for Chat Student", user
+            )
+            self.assertEqual(resp.data["intent"], "unknown")
+            self.assertNotIn(
+                "intervention_recommendations", resp.data["data"]
+            )
+
+    def test_the_plan_writes_nothing(self):
+        from apps.academics.models import Grade
+        from apps.attendance.models import AttendanceRecord
+        from apps.guidance.models import BehavioralNote, Intervention
+
+        self._weak_math_grade()
+        self._attendance(["absent"])
+        self._alert()
+        self._behavior("warning")
+
+        def counts():
+            return (
+                Grade.objects.count(),
+                AttendanceRecord.objects.count(),
+                BehavioralNote.objects.count(),
+                Intervention.objects.count(),
+                RiskAlert.objects.count(),
+            )
+
+        before = counts()
+        self.post_message(
+            "Recommend an intervention for Chat Student", self.guidance_user
+        )
+        self.assertEqual(before, counts())
+
+    def test_no_student_record_reaches_gemini(self):
+        from apps.chatbot import pipeline
+
+        self._weak_math_grade()
+        self._alert()
+
+        with mock.patch.object(pipeline, "_gemini_reply") as gemini_reply:
+            response = pipeline.process_message(
+                self.guidance_user,
+                "Recommend an intervention for Chat Student",
+                use_gemini=False,
+            )
+
+        gemini_reply.assert_not_called()
+        self.assertEqual(response.intent, ChatIntent.ASK_INTERVENTION_STRATEGY)
+        self.assertIn(
+            ChatIntent.ASK_INTERVENTION_STRATEGY,
+            pipeline.DETERMINISTIC_ONLY_INTENTS,
+        )

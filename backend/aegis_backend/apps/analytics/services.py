@@ -279,6 +279,96 @@ def school_wide_attendance_trend(
     return {"days": days}
 
 
+def school_wide_attendance_by_term(term_id=None) -> dict[str, Any]:
+    """
+    Every term with its monthly attendance breakdown.
+
+    The attendance explorer asks two questions at once: which terms have data,
+    and how did the selected term move month by month. This service answers
+    both from one pass per term. A term with no records is still returned, with
+    ``total: 0`` and an empty ``months`` list, so the UI can say "no attendance
+    recorded" instead of hiding the term or drawing a zero trend.
+
+    Aggregate counts only; no student is identified.
+    """
+    from apps.academics.models import AcademicTerm
+    from apps.attendance.models import AttendanceRecord
+
+    terms = AcademicTerm.objects.order_by("start_date", "name")
+    if term_id is not None:
+        terms = terms.filter(pk=term_id)
+
+    result = []
+    for term in terms:
+        if term.start_date and term.end_date:
+            records = AttendanceRecord.objects.filter(
+                date__gte=term.start_date, date__lte=term.end_date
+            )
+        else:
+            records = AttendanceRecord.objects.filter(term=term)
+
+        totals = {"present": 0, "late": 0, "absent": 0}
+        months: dict[str, dict[str, Any]] = {}
+        for record_date, status in records.values_list("date", "status"):
+            if status not in totals:
+                continue
+            totals[status] += 1
+            key = record_date.strftime("%Y-%m")
+            bucket = months.setdefault(
+                key,
+                {
+                    "month": key,
+                    "label": record_date.strftime("%b %Y"),
+                    "present": 0,
+                    "late": 0,
+                    "absent": 0,
+                },
+            )
+            bucket[status] += 1
+
+        total = totals["present"] + totals["late"] + totals["absent"]
+        month_rows = []
+        for key in sorted(months):
+            bucket = months[key]
+            month_total = (
+                bucket["present"] + bucket["late"] + bucket["absent"]
+            )
+            month_rows.append(
+                {
+                    **bucket,
+                    "total": month_total,
+                    "attendance_rate": (
+                        round((bucket["present"] + bucket["late"]) / month_total, 4)
+                        if month_total
+                        else None
+                    ),
+                }
+            )
+
+        result.append(
+            {
+                "term_id": str(term.id),
+                "term_name": term.name,
+                "academic_year": term.academic_year,
+                "is_active": term.is_active,
+                "start_date": term.start_date.isoformat() if term.start_date else None,
+                "end_date": term.end_date.isoformat() if term.end_date else None,
+                "present": totals["present"],
+                "late": totals["late"],
+                "absent": totals["absent"],
+                "total": total,
+                "attendance_rate": (
+                    round((totals["present"] + totals["late"]) / total, 4)
+                    if total
+                    else None
+                ),
+                "months": month_rows,
+            }
+        )
+
+    return {"terms": result}
+
+
 def student_attendance_summary(student_profile, term_id=None) -> dict[str, Any]:
     """Attendance summary for a single student."""
     from apps.attendance.models import AttendanceRecord

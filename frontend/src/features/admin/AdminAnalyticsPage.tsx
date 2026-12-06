@@ -28,16 +28,13 @@ import { RiskDistributionChart } from "@/components/charts/RiskDistributionChart
 import { RoleDistributionChart } from "@/components/charts/RoleDistributionChart"
 import { SectionPerformanceChart } from "@/components/charts/SectionPerformanceChart"
 import { SubjectTrendChart } from "@/components/charts/SubjectTrendChart"
-import {
-  AcademicTrendChart,
-  AttendanceTrendChart,
-} from "@/components/charts/TrendCharts"
+import { AcademicTrendChart } from "@/components/charts/TrendCharts"
+import { AttendanceTrendExplorer } from "@/components/charts/AttendanceTrendExplorer"
 import { Label } from "@/components/ui/label"
 import {
   useForecast,
   useGradingPeriodOrder,
   useRiskDistribution,
-  useSchoolWideAttendanceTrend,
   useSchoolWideMetrics,
   useSectionPerformance,
   useSections,
@@ -127,7 +124,6 @@ export function AdminAnalyticsPage() {
   const periodOrder = useGradingPeriodOrder()
   const { list: sectionsQuery } = useSections()
   const sectionQuery = useSectionPerformance(sectionId || null)
-  const attendanceTrendQuery = useSchoolWideAttendanceTrend()
   const riskQuery = useRiskDistribution()
   const metric = METRIC_BY_TAB[tab]
   const forecastQuery = useForecast(metric, months)
@@ -140,17 +136,7 @@ export function AdminAnalyticsPage() {
     </div>
   )
 
-  const attendanceContent = (
-    <ChartState
-      isLoading={attendanceTrendQuery.isLoading}
-      error={attendanceTrendQuery.isError ? attendanceTrendQuery.error : null}
-      loadingLabel="Loading attendance trend"
-      isEmpty={false}
-      emptyMessage="No attendance has been recorded yet."
-    >
-      <AttendanceTrendChart days={attendanceTrendQuery.data?.days ?? []} />
-    </ChartState>
-  )
+  const attendanceContent = <AttendanceTrendExplorer />
 
   const riskContent = (
     <div className="space-y-6">

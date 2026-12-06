@@ -41,6 +41,9 @@ DETERMINISTIC_ONLY_INTENTS = {
     ChatIntent.ASK_CLASS_PERFORMANCE,
     ChatIntent.ASK_CONSULTATION_SUMMARY,
     ChatIntent.ASK_SCHOOL_SUMMARY,
+    # 6.3.4: the plan names a student's grades, attendance and behavior. Gemini
+    # must not receive it, so this intent never reaches the reply model.
+    ChatIntent.ASK_INTERVENTION_STRATEGY,
     ChatIntent.ASK_ASSESSMENT,
 }
 

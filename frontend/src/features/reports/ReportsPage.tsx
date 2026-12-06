@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { useAuth } from "@/features/auth/AuthContext"
+import { useTermFilter } from "@/features/terms/TermFilter"
 import { normalizeApiError } from "@/lib/error"
 import {
   downloadExport,
@@ -30,6 +31,8 @@ interface ReportDef {
   kind: ExportKind
   label: string
   description: string
+  /** Grades, attendance and counseling rows can be narrowed to one term. */
+  termAware?: boolean
 }
 
 /**
@@ -47,16 +50,24 @@ const REPORTS_BY_ROLE: Record<string, readonly ReportDef[]> = {
       kind: "grades",
       label: "Grades report",
       description: "Every grade record in scope, with subject and period.",
+      termAware: true,
     },
     {
       kind: "attendance",
       label: "Attendance report",
       description: "Every attendance record in scope.",
+      termAware: true,
     },
     {
       kind: "students",
       label: "Students report",
       description: "The enrollment roster. Administrators only.",
+    },
+    {
+      kind: "guidance_records",
+      label: "Counseling records report",
+      description: "Consultation sessions for official guidance records.",
+      termAware: true,
     },
   ],
   faculty: [
@@ -64,11 +75,13 @@ const REPORTS_BY_ROLE: Record<string, readonly ReportDef[]> = {
       kind: "grades",
       label: "Subject performance report",
       description: "Grades you have encoded, with subject and grading period.",
+      termAware: true,
     },
     {
       kind: "attendance",
       label: "Attendance report",
       description: "Attendance you have recorded for your sections.",
+      termAware: true,
     },
     {
       kind: "advisory",
@@ -82,11 +95,13 @@ const REPORTS_BY_ROLE: Record<string, readonly ReportDef[]> = {
       kind: "grades",
       label: "Grades report",
       description: "Grade records in your guidance scope.",
+      termAware: true,
     },
     {
       kind: "attendance",
       label: "Attendance report",
       description: "Attendance records in your guidance scope.",
+      termAware: true,
     },
   ],
   student: [
@@ -94,11 +109,13 @@ const REPORTS_BY_ROLE: Record<string, readonly ReportDef[]> = {
       kind: "grades",
       label: "My grades report",
       description: "Your finalized grade records.",
+      termAware: true,
     },
     {
       kind: "attendance",
       label: "My attendance report",
       description: "Your attendance records.",
+      termAware: true,
     },
   ],
   parent: [
@@ -106,29 +123,47 @@ const REPORTS_BY_ROLE: Record<string, readonly ReportDef[]> = {
       kind: "grades",
       label: "Child grades report",
       description: "Finalized grades for your linked children.",
+      termAware: true,
     },
     {
       kind: "attendance",
       label: "Child attendance report",
       description: "Attendance records for your linked children.",
+      termAware: true,
     },
   ],
 }
 
 export function ReportsPage() {
   const { user } = useAuth()
-  const [format, setFormat] = useState<ExportFormat>("csv")
+  const { terms, termId } = useTermFilter()
+  // PDF is the official document; XLSX is the formatted workbook and CSV is
+  // the raw data file. The school's default download should be the one that
+  // can be signed and filed.
+  const [format, setFormat] = useState<ExportFormat>("pdf")
+  // `undefined` follows the global term filter, "all" opts out for a
+  // school-wide pull, and a term id pins the download.
+  const [selectedTerm, setSelectedTerm] = useState<string | undefined>()
   const [pendingKind, setPendingKind] = useState<ExportKind | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   if (!user) return null
   const reports = REPORTS_BY_ROLE[user.role] ?? []
+  const effectiveTerm = selectedTerm ?? termId ?? "all"
+  const activeTerm = terms.find((term) => term.id === effectiveTerm)
 
-  const run = async (kind: ExportKind) => {
-    setPendingKind(kind)
+  const run = async (report: ReportDef) => {
+    setPendingKind(report.kind)
     setError(null)
     try {
-      await downloadExport(kind, format)
+      await downloadExport(
+        report.kind,
+        format,
+        "standard",
+        report.termAware && effectiveTerm !== "all"
+          ? { term_id: effectiveTerm }
+          : {}
+      )
     } catch (caught) {
       setError(normalizeApiError(caught).message)
     } finally {
@@ -174,20 +209,50 @@ export function ReportsPage() {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="max-w-xs space-y-1.5">
-            <Label htmlFor="reports-format">File format</Label>
-            <Select
-              value={format}
-              onValueChange={(value) => setFormat(value as ExportFormat)}
-            >
-              <SelectTrigger id="reports-format">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="csv">CSV</SelectItem>
-                <SelectItem value="pdf">PDF</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="flex flex-wrap gap-4">
+            <div className="w-48 space-y-1.5">
+              <Label htmlFor="reports-format">File format</Label>
+              <Select
+                value={format}
+                onValueChange={(value) => setFormat(value as ExportFormat)}
+              >
+                <SelectTrigger id="reports-format">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="pdf">PDF — official report</SelectItem>
+                  <SelectItem value="xlsx">XLSX — formatted workbook</SelectItem>
+                  <SelectItem value="csv">CSV — raw data</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            {terms.length > 0 ? (
+              <div className="w-56 space-y-1.5">
+                <Label htmlFor="reports-term">Term</Label>
+                <Select
+                  value={effectiveTerm}
+                  onValueChange={(value) =>
+                    setSelectedTerm(value === termId ? undefined : value)
+                  }
+                >
+                  <SelectTrigger id="reports-term">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All terms</SelectItem>
+                    {terms.map((term) => (
+                      <SelectItem key={term.id} value={term.id}>
+                        {term.name} ({term.academic_year})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Applies to grades, attendance and counseling records.
+                </p>
+              </div>
+            ) : null}
           </div>
 
           {error ? <ErrorNote message={error} /> : null}
@@ -203,13 +268,20 @@ export function ReportsPage() {
                   <p className="text-xs text-muted-foreground">
                     {report.description}
                   </p>
+                  <p className="mt-1 text-xs font-medium text-muted-foreground">
+                    {report.termAware
+                      ? activeTerm
+                        ? `${activeTerm.name} (${activeTerm.academic_year})`
+                        : "All terms"
+                      : "Not term-scoped"}
+                  </p>
                 </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
                   disabled={pendingKind !== null}
-                  onClick={() => void run(report.kind)}
+                  onClick={() => void run(report)}
                 >
                   {pendingKind === report.kind
                     ? "Preparing…"

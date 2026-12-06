@@ -750,6 +750,7 @@ function ResponseDetail({ response }: { response: ChatResponse }) {
   const grades = response.data.grade_summary
   const attendance = response.data.attendance_summary
   const resources = response.data.resources ?? []
+  const plan = response.data.intervention_recommendations
   const sources = response.data.knowledge ?? []
   const flag = response.data.flag
 
@@ -757,6 +758,7 @@ function ResponseDetail({ response }: { response: ChatResponse }) {
     !grades &&
     !attendance &&
     resources.length === 0 &&
+    !plan &&
     sources.length === 0 &&
     !response.escalated &&
     !flag
@@ -788,21 +790,60 @@ function ResponseDetail({ response }: { response: ChatResponse }) {
       ) : null}
 
       {resources.length > 0 ? (
-        <ul className="space-y-0.5">
+        <ul className="space-y-1">
           {resources.map((resource, index) => (
-            <li key={resource.id ?? `${resource.title}-${index}`}>
-              {resource.title ?? "Untitled resource"}
+            <li key={resource.learning_item_id ?? resource.id ?? `${resource.title}-${index}`}>
+              <span className="font-medium">
+                {resource.title ?? "Untitled resource"}
+              </span>
+              {resource.subject ? (
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {resource.subject}
+                </span>
+              ) : null}
+              {resource.reason ? (
+                <span className="block text-xs text-muted-foreground">
+                  {resource.reason}
+                </span>
+              ) : null}
             </li>
           ))}
         </ul>
       ) : null}
 
       {/*
-        Where a grounded answer came from. The reply text already says the
-        source, so this is not a second answer: it is the link that lets a
-        student read the rule themselves instead of taking the assistant's
-        word for it.
+        6.3.4. The reply already lists the strategies; this is the same plan in
+        structured form, so a counselor can read the pattern each step answers.
+        It is a proposal — nothing here is saved.
       */}
+      {plan && (plan.strategies?.length ?? 0) > 0 ? (
+        <div className="aegis-chat-intervention space-y-1">
+          <p className="font-medium">
+            Intervention plan for {plan.student?.name ?? "this student"}
+          </p>
+          {(plan.patterns?.length ?? 0) > 0 ? (
+            <p className="text-muted-foreground">
+              Patterns:{" "}
+              {plan.patterns?.map((pattern) => pattern.detail).join("; ")}
+            </p>
+          ) : null}
+          <ol className="list-decimal space-y-1 pl-4">
+            {plan.strategies?.map((strategy, index) => (
+              <li key={`${strategy.title}-${index}`}>
+                <span className="font-medium">{strategy.title}</span>
+                {strategy.reason ? (
+                  <span className="text-muted-foreground">
+                    {" "}
+                    — {strategy.reason}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
       {sources.length > 0 ? (
         <div className="aegis-chat-sources space-y-0.5">
           <p className="text-muted-foreground">Answered from:</p>

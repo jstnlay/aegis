@@ -2,6 +2,7 @@ import { ClipboardCheck } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react"
 
 import { Badge } from "@/components/ui/badge"
+import { StudentTargetPicker } from "@/components/assessments/StudentTargetPicker"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -115,7 +116,6 @@ function NewAssessmentDialog({ students }: { students: GuidanceStudent[] }) {
   const [timeLimit, setTimeLimit] = useState("")
   const [deadline, setDeadline] = useState("")
   const [targetIds, setTargetIds] = useState<string[]>([])
-  const [targetSearch, setTargetSearch] = useState("")
 
   // FR-027 draft step: proposals live here until the assessment exists, then
   // the checked ones are created as its first questions.
@@ -144,24 +144,6 @@ function NewAssessmentDialog({ students }: { students: GuidanceStudent[] }) {
   const draftCountInvalid =
     !Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 20
 
-  const targetOptions = useMemo(() => {
-    const q = targetSearch.trim().toLowerCase()
-    if (!q) return students
-    return students.filter(
-      (student) =>
-        student.name.toLowerCase().includes(q) ||
-        (student.code ?? "").toLowerCase().includes(q)
-    )
-  }, [students, targetSearch])
-
-  function toggleTarget(id: string) {
-    setTargetIds((current) =>
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [...current, id]
-    )
-  }
-
   function toggleDraft(index: number) {
     setSelectedDraftIndexes((current) =>
       current.includes(index)
@@ -176,7 +158,6 @@ function NewAssessmentDialog({ students }: { students: GuidanceStudent[] }) {
     setTimeLimit("")
     setDeadline("")
     setTargetIds([])
-    setTargetSearch("")
     setDraftTopic("")
     setDraftType("multiple_choice")
     setDraftCount("5")
@@ -496,61 +477,21 @@ function NewAssessmentDialog({ students }: { students: GuidanceStudent[] }) {
               </p>
             ) : (
               <>
-                {targetIds.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {targetIds.map((id) => {
-                      const student = students.find((item) => item.id === id)
-                      return (
-                        <Button
-                          key={id}
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => toggleTarget(id)}
-                          aria-label={`Remove ${student?.name ?? "student"} from targets`}
-                        >
-                          {student?.name ?? "Student"} &times;
-                        </Button>
-                      )
-                    })}
-                  </div>
-                ) : null}
-                <Input
-                  type="search"
-                  aria-label="Search students to target"
-                  placeholder="Search students"
-                  value={targetSearch}
-                  onChange={(event) => setTargetSearch(event.target.value)}
+                <StudentTargetPicker
+                  items={students.map((student) => ({
+                    id: student.id,
+                    name: student.name,
+                    code: student.code,
+                    section: student.section,
+                    gradeLevel: student.gradeLevel,
+                    riskLevel: student.atRiskLevel,
+                  }))}
+                  selectedIds={targetIds}
+                  onChange={setTargetIds}
+                  showRisk
                 />
-                <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-border p-2">
-                  {targetOptions.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">
-                      No students match the current search.
-                    </p>
-                  ) : (
-                    targetOptions.map((student) => (
-                      <label
-                        key={student.id}
-                        className="flex items-center gap-2 text-sm"
-                      >
-                        <input
-                          type="checkbox"
-                          checked={targetIds.includes(student.id)}
-                          onChange={() => toggleTarget(student.id)}
-                        />
-                        <span>{student.name}</span>
-                        {student.code ? (
-                          <span className="font-mono text-xs text-muted-foreground">
-                            {student.code}
-                          </span>
-                        ) : null}
-                      </label>
-                    ))
-                  )}
-                </div>
                 <p className="text-xs text-muted-foreground">
-                  {targetIds.length} selected. Only students with guidance
-                  activity are listed.
+                  Only students with guidance activity are listed.
                 </p>
               </>
             )}

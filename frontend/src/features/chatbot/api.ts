@@ -68,6 +68,8 @@ export interface ChatPayload {
   grade_summary?: GradeSummary
   attendance_summary?: AttendanceSummary
   resources?: LearningResource[]
+  /** 6.3.4: the deterministic intervention plan for a named student. */
+  intervention_recommendations?: InterventionRecommendations
   /** The school documents that grounded the reply, when it was grounded. */
   knowledge?: KnowledgeSource[]
   escalation?: EscalationInfo
@@ -116,8 +118,38 @@ export interface AttendanceSummary {
 
 export interface LearningResource {
   id?: string
+  learning_item_id?: string
   title?: string
   item_type?: string
+  subject?: string | null
+  /** Why this item fits: the academic need, or the model's explanation. */
+  reason?: string | null
+  reason_source?: "deterministic" | "gemini" | string
+  method?: string
+  [key: string]: unknown
+}
+
+/** One recorded pattern behind an intervention suggestion (6.3.4). */
+export interface InterventionPattern {
+  kind: string
+  detail: string
+  [key: string]: unknown
+}
+
+/** One proposed next step, with the pattern that triggered it. */
+export interface InterventionStrategy {
+  title: string
+  reason: string
+  source?: string
+  pattern?: string
+}
+
+/** The deterministic intervention plan for one student. */
+export interface InterventionRecommendations {
+  student?: { name?: string; student_id?: string }
+  term?: string | null
+  patterns?: InterventionPattern[]
+  strategies?: InterventionStrategy[]
   [key: string]: unknown
 }
 
@@ -219,7 +251,14 @@ export function suggestedPrompts(role: string): string[] {
   if (role === "parent") {
     return ["What is my grade in Math?", "What is my attendance?"]
   }
-  // faculty / guidance / admin are limited to greeting, help and navigation.
+  if (role === "guidance") {
+    return [
+      "Recommend an intervention for a student",
+      "Who is at risk?",
+      "How many consultations this month?",
+    ]
+  }
+  // faculty / admin are limited to greeting, help and navigation.
   return ["Hello!", "What can you help me with?", "How do I navigate AEGIS?"]
 }
 

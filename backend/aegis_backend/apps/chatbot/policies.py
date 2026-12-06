@@ -203,6 +203,19 @@ SCHOOL_SUMMARY_PATTERNS = [
     r"\b(school)\b.*\b(how many)\b",
 ]
 
+# Intervention strategy (6.3.4). Checked before the generic recommendation and
+# guidance patterns, but deliberately narrow: a bare "what should I do for" is
+# not enough, because "what should I do for my grade" is a student's own
+# question, not a counselor's case. It must name a person to act on. The role
+# gate in `service.ALLOWED_INTENTS_BY_ROLE` is the second line of defence.
+INTERVENTION_PATTERNS = [
+    r"\bintervention\w*\b",
+    r"\bwhat should i do for\b.*\b(student|learner|pupil|child|case)\b",
+    r"\bbehavio\w*\s+and\s+academic\b",
+    r"\bano\s+ang\s+gagawin\s+ko\b",
+    r"\bpaano\s+matulungan\b",
+]
+
 # Express concern
 CONCERN_PATTERNS = [
     r"\b(concern|worr(y|ied)|nervous|anxious|stressed|stress)\b",
@@ -521,6 +534,8 @@ def classify_intent(text: str) -> ChatIntent:
         return ChatIntent.ASK_CONSULTATION_SUMMARY
     if any(re.search(p, lower) for p in SCHOOL_SUMMARY_PATTERNS):
         return ChatIntent.ASK_SCHOOL_SUMMARY
+    if any(re.search(p, lower) for p in INTERVENTION_PATTERNS):
+        return ChatIntent.ASK_INTERVENTION_STRATEGY
 
     # Guidance / concern intents (COUNSELOR before GUIDANCE_HELP
     # because "counselor" also matches the guidance-help pattern)

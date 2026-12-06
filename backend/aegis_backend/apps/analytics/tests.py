@@ -20,6 +20,7 @@ from apps.accounts.models import (
     StudentProfile,
 )
 from apps.academics.models import (
+    AcademicTerm,
     AcademicYear,
     Enrollment,
     Grade,
@@ -900,3 +901,89 @@ class TrendEndpointResponseTest(AnalyticsTrendTestBase):
 
         self.assertEqual(resp.status_code, status.HTTP_200_OK)
         self.assertEqual(len(resp.data["data"]["days"]), 1)
+
+
+class AttendanceByTermTest(AnalyticsTrendTestBase):
+    """The attendance explorer: every term, then months inside a term."""
+
+    URL = "/api/v1/analytics/attendance-by-term/"
+
+    def setUp(self):
+        super().setUp()
+        from apps.analytics import services
+
+        self.services = services
+        self.term_a = AcademicTerm.objects.create(
+            name="Explorer Term A",
+            academic_year="2024-2025",
+            start_date=date(2024, 6, 1),
+            end_date=date(2024, 8, 31),
+            is_active=False,
+        )
+        self.term_b = AcademicTerm.objects.create(
+            name="Explorer Term B",
+            academic_year="2024-2025",
+            start_date=date(2024, 9, 1),
+            end_date=date(2024, 10, 31),
+            is_active=False,
+        )
+        self.term_empty = AcademicTerm.objects.create(
+            name="Explorer Term Empty",
+            academic_year="2024-2025",
+            start_date=date(2024, 11, 1),
+            end_date=date(2024, 12, 31),
+            is_active=False,
+        )
+        self.add_attendance(date(2024, 7, 1), "present")
+        self.add_attendance(date(2024, 7, 2), "absent")
+        self.add_attendance(date(2024, 9, 3), "late")
+
+    def _term(self, payload, term):
+        return next(t for t in payload["terms"] if t["term_id"] == str(term.id))
+
+    def test_each_term_reports_its_own_counts(self):
+        data = self.services.school_wide_attendance_by_term()
+        term_a = self._term(data, self.term_a)
+        term_b = self._term(data, self.term_b)
+        self.assertEqual(term_a["total"], 2)
+        self.assertEqual(term_a["present"], 1)
+        self.assertEqual(term_a["absent"], 1)
+        self.assertEqual(term_b["total"], 1)
+        self.assertEqual(term_b["late"], 1)
+
+    def test_months_are_ordered_and_labelled(self):
+        data = self.services.school_wide_attendance_by_term()
+        term_a = self._term(data, self.term_a)
+        self.assertEqual([m["month"] for m in term_a["months"]], ["2024-07"])
+        self.assertEqual(term_a["months"][0]["label"], "Jul 2024")
+
+    def test_a_term_with_no_records_is_returned_not_omitted(self):
+        data = self.services.school_wide_attendance_by_term()
+        empty = self._term(data, self.term_empty)
+        self.assertEqual(empty["total"], 0)
+        self.assertIsNone(empty["attendance_rate"])
+        self.assertEqual(empty["months"], [])
+
+    def test_no_student_identifier_is_in_the_payload(self):
+        data = self.services.school_wide_attendance_by_term()
+        body = str(data)
+        self.assertNotIn(self.student_profile.student_id, body)
+        self.assertNotIn(str(self.student_profile.id), body)
+
+    def test_optional_term_filter_narrows_the_response(self):
+        data = self.services.school_wide_attendance_by_term(term_id=self.term_b.id)
+        self.assertEqual([t["term_id"] for t in data["terms"]], [str(self.term_b.id)])
+
+    def test_endpoint_is_admin_only(self):
+        self.force_auth(self.admin_user)
+        self.assertEqual(self.client.get(self.URL).status_code, status.HTTP_200_OK)
+
+        self.force_auth(self.faculty_user)
+        self.assertEqual(
+            self.client.get(self.URL).status_code, status.HTTP_403_FORBIDDEN
+        )
+
+    def test_endpoint_rejects_a_malformed_term(self):
+        self.force_auth(self.admin_user)
+        resp = self.client.get(f"{self.URL}?term_id=nonsense")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)

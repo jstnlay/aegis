@@ -57,6 +57,13 @@ class ChatIntent(str, Enum):
     ASK_CONSULTATION_SUMMARY = "ask_consultation_summary"
     ASK_SCHOOL_SUMMARY = "ask_school_summary"
 
+    # GUIDANCE ACTION (6.3.4)
+    #
+    # A counselor asks for strategies for a student's recorded patterns. The
+    # reply is deterministic and reads no student record beyond the caller's
+    # guidance scope.
+    ASK_INTERVENTION_STRATEGY = "ask_intervention_strategy"
+
 
 # Intent categories
 GENERAL_INTENTS = {
@@ -98,6 +105,7 @@ DOMAIN_SUMMARY_INTENTS = {
     ChatIntent.ASK_CLASS_PERFORMANCE,
     ChatIntent.ASK_CONSULTATION_SUMMARY,
     ChatIntent.ASK_SCHOOL_SUMMARY,
+    ChatIntent.ASK_INTERVENTION_STRATEGY,
 }
 
 

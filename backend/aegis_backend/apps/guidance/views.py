@@ -1147,8 +1147,30 @@ class GuidanceReportView(APIView):
             )
 
         try:
+            from django.utils import timezone
+
+            from apps.data_import.report_templates import (
+                report_context,
+                template_for,
+            )
+
             payload = build_export_payload(
-                ExportType.GUIDANCE_REPORT, rows, file_format
+                ExportType.GUIDANCE_REPORT,
+                rows,
+                file_format,
+                template=template_for(ExportType.GUIDANCE_REPORT),
+                context=report_context(
+                    role=request.user.role,
+                    scope=(
+                        f"{report_data['student_name']} · "
+                        f"Student ID {report_data['student_id_code']}"
+                    ),
+                    prepared_by=(
+                        request.user.get_full_name().strip()
+                        or request.user.email
+                    ),
+                    generated_at=timezone.localtime(),
+                ),
             )
         except Exception:
             return Response(

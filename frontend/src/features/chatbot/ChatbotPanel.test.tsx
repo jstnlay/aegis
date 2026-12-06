@@ -112,6 +112,73 @@ describe("ChatbotPanel", () => {
     expect(screen.getByText(/91.50%/)).toBeInTheDocument()
   })
 
+  it("shows a recommended resource's subject and reason", async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({
+      data: {
+        reply: "These approved resources fit what your records show.",
+        intent: "ask_learning_resource",
+        urgency: "normal",
+        data: {
+          resources: [
+            {
+              learning_item_id: "li-1",
+              title: "Fractions review module",
+              subject: "Mathematics",
+              reason: "Term average 60.0 below target",
+              reason_source: "deterministic",
+              method: "content_based",
+            },
+          ],
+        },
+      },
+    })
+    renderPanel()
+    fireEvent.click(screen.getByRole("button", { name: "What is my grade in Math?" }))
+
+    expect(
+      await screen.findByText("Fractions review module")
+    ).toBeInTheDocument()
+    expect(screen.getByText(/· Mathematics/)).toBeInTheDocument()
+    expect(screen.getByText("Term average 60.0 below target")).toBeInTheDocument()
+  })
+
+  it("renders the intervention plan with the pattern each step answers", async () => {
+    vi.mocked(apiClient.post).mockResolvedValue({
+      data: {
+        reply: "For Ana, the patterns are: high alert open 2 day(s). Consider:\n1. Check in.",
+        intent: "ask_intervention_strategy",
+        urgency: "normal",
+        data: {
+          intervention_recommendations: {
+            student: { name: "Ana Reyes", student_id: "S001" },
+            term: "First Term",
+            patterns: [{ kind: "risk", detail: "high alert open 2 day(s)" }],
+            strategies: [
+              {
+                title: "Same-week check-in and family contact",
+                reason: "an open risk alert",
+                source: "deterministic",
+              },
+            ],
+          },
+        },
+      },
+    })
+    renderPanel()
+    fireEvent.click(
+      screen.getByRole("button", { name: "What is my grade in Math?" })
+    )
+
+    expect(
+      await screen.findByText("Intervention plan for Ana Reyes")
+    ).toBeInTheDocument()
+    expect(screen.getAllByText(/high alert open 2 day\(s\)/).length).toBeGreaterThan(0)
+    expect(
+      screen.getByText("Same-week check-in and family contact")
+    ).toBeInTheDocument()
+    expect(screen.getByText(/an open risk alert/)).toBeInTheDocument()
+  })
+
   it("shows the attendance counts the server actually sends", async () => {
     // The summary field names are specific: the chatbot sends `_days`, and
     // reading `_count` here rendered three dashes for a real answer.

@@ -87,6 +87,9 @@ ALLOWED_INTENTS_BY_ROLE = {
         ChatIntent.ASK_AT_RISK_STUDENTS,
         ChatIntent.ASK_CLASS_PERFORMANCE,
         ChatIntent.ASK_CONSULTATION_SUMMARY,
+        # 6.3.4: the counselor asks for strategies for a student's recorded
+        # patterns. Guidance only; every other role gets the standard refusal.
+        ChatIntent.ASK_INTERVENTION_STRATEGY,
         # A counselor authors wellness/behavioral assessments; the chatbot
         # drafts the items for them (FR-027).
         ChatIntent.ASK_ASSESSMENT,
@@ -561,6 +564,92 @@ def get_learning_resources(user, subject=None, limit=5, query=None) -> list[dict
     return rows
 
 
+def get_performance_learning_resources(
+    student, subject=None, limit=5
+) -> list[dict[str, Any]]:
+    """
+    Approved resources ranked from this student's own grades and attendance.
+
+    The ranking is `ai_engine`'s: collaborative filtering first, then the
+    content-based fallback that reads weak subjects from the feature snapshot.
+    No item is invented here and no unapproved item can reach the list: the
+    recommendations are re-read from `LearningItem` and filtered again by
+    `is_recommendation_eligible`.
+
+    An empty list means the caller should fall back to the keyword lookup, not
+    that the student has no resources.
+    """
+    from apps.cms.models import LearningItem
+    from apps.recommendations.service import student_recommendations
+
+    if student is None:
+        return []
+
+    try:
+        result = student_recommendations(student)
+    except Exception:
+        # A recommendation failure must degrade to the existing CMS lookup,
+        # never to an error reply or an invented suggestion.
+        return []
+
+    recommendations = result.get("recommendations") or []
+    if not recommendations:
+        return []
+
+    item_ids = [
+        row.get("learning_item_id")
+        for row in recommendations
+        if row.get("learning_item_id")
+    ]
+    items = {
+        str(item.id): item
+        for item in LearningItem.objects.filter(id__in=item_ids).select_related(
+            "subject"
+        )
+        if item.is_recommendation_eligible
+    }
+
+    need_reason = _need_reason(result.get("needs") or [])
+    rows: list[dict[str, Any]] = []
+    for row in recommendations:
+        item = items.get(str(row.get("learning_item_id")))
+        if item is None:
+            continue
+        subject_name = item.subject.name if item.subject else None
+        if subject and subject.lower() not in (subject_name or "").lower():
+            continue
+        # Gemini's wording is kept only when it actually wrote one; otherwise
+        # the deterministic reason names the need the feature snapshot found.
+        written_by_model = row.get("reason_source") == "gemini"
+        reason = row.get("reason") if written_by_model else need_reason
+        rows.append(
+            {
+                "title": item.title,
+                "subject": subject_name,
+                "item_type": item.item_type,
+                "reason": reason or row.get("reason"),
+                "reason_source": (
+                    "gemini" if written_by_model else "deterministic"
+                ),
+                "method": row.get("method") or result.get("method"),
+                "learning_item_id": str(item.id),
+            }
+        )
+        if len(rows) >= limit:
+            break
+    return rows
+
+
+def _need_reason(needs) -> str:
+    """A deterministic sentence naming the academic need, or empty."""
+    reasons = [
+        str(need.get("reason") or "").strip()
+        for need in needs
+        if isinstance(need, dict)
+    ]
+    return "; ".join(reason for reason in reasons if reason)[:300]
+
+
 def _filter_items_by_query(queryset, query: str):
     """Keep only items whose own words appear in the question."""
     from django.db.models import Q
@@ -858,6 +947,17 @@ def _record_subject(user, summary: dict) -> str:
     return f"{summary.get('student_name') or 'That student'} has"
 
 
+def _join_details(patterns) -> str:
+    """Name the recorded patterns in one clause: "a, b and c"."""
+    details = [str(pattern.get("detail") or "").strip() for pattern in patterns]
+    details = [detail for detail in details if detail]
+    if not details:
+        return "no recorded detail"
+    if len(details) == 1:
+        return details[0]
+    return ", ".join(details[:-1]) + f" and {details[-1]}"
+
+
 def _deterministic_reply(user, intent: ChatIntent, entities, context, data=None) -> str:
     """Generate a deterministic reply for supported intents."""
     from apps.chatbot.taxonomy import ChatEntity
@@ -913,8 +1013,9 @@ def _deterministic_reply(user, intent: ChatIntent, entities, context, data=None)
             )
         if user.role == "guidance":
             return (
-                "I can help with at-risk students, class performance, and your "
-                "consultation summary. What would you like to know?"
+                "I can help with at-risk students, class performance, your "
+                "consultation summary, and an intervention strategy built from "
+                "a student's recorded patterns. What would you like to know?"
             )
         if user.role == "admin":
             return (
@@ -1011,6 +1112,49 @@ def _deterministic_reply(user, intent: ChatIntent, entities, context, data=None)
             f"The school has {summary['students']} active student(s), "
             f"{summary['faculty']} faculty, {summary['guidance']} guidance "
             f"counselor(s), and {summary['sections']} section(s)."
+        )
+    if intent == ChatIntent.ASK_INTERVENTION_STRATEGY:
+        plan = data.get("intervention_recommendations")
+        if plan:
+            name = plan["student"]["name"] or "That student"
+            term = plan.get("term")
+            where = f" this term ({term})" if term else ""
+            patterns = plan.get("patterns") or []
+            strategies = plan.get("strategies") or []
+            if not patterns or not strategies:
+                return (
+                    f"{name} has no recorded patterns{where} that support an "
+                    "intervention — no open risk alert, weak subject, attendance "
+                    "or behavioral pattern. Review the records before adding a "
+                    "plan, or tell me another student."
+                )
+            numbered = "\n".join(
+                f"{index}. {strategy['title']} — {strategy['reason']}"
+                for index, strategy in enumerate(strategies, start=1)
+            )
+            return (
+                f"For {name}, the patterns are: {_join_details(patterns)}. "
+                f"Consider:\n{numbered}\nNothing is saved: create the plan in "
+                "Guidance > Interventions if it fits."
+            )
+        if data.get("intervention_ambiguous"):
+            return (
+                "I found more than one student with that name. Tell me the "
+                "student number so I use the right record."
+            )
+        candidates = data.get("intervention_candidates") or []
+        if candidates:
+            listed = "; ".join(
+                f"{row['name']} — {row['strategy']}" for row in candidates
+            )
+            return (
+                "I can build a plan from a student's own patterns. Students "
+                f"with the highest open need right now: {listed}. Tell me the "
+                "student's name or number for the full plan."
+            )
+        return (
+            "I can build a plan from a student's own patterns. Tell me the "
+            "student's name or student number."
         )
     if intent == ChatIntent.ASK_ASSESSMENT and user.role in ("faculty", "guidance"):
         drafts = data.get("assessment_drafts") or []
@@ -1138,6 +1282,17 @@ def _deterministic_reply(user, intent: ChatIntent, entities, context, data=None)
                 "I don't have an approved learning resource for that yet. Try "
                 "naming a subject, or ask your teacher what to use."
             )
+        if any(row.get("reason") for row in resources):
+            listed = "; ".join(
+                row["title"]
+                + (f" ({row['subject']})" if row.get("subject") else "")
+                + (f" — {row['reason']}" if row.get("reason") else "")
+                for row in resources
+            )
+            return (
+                "These approved resources fit what your records show: "
+                f"{listed}. Your teacher may have more in class."
+            )
         listed = "; ".join(
             row["title"] + (f" ({row['subject']})" if row.get("subject") else "")
             for row in resources
@@ -1253,9 +1408,20 @@ def handle_message(
             if summary:
                 data["attendance_summary"] = summary
     elif intent == ChatIntent.ASK_LEARNING_RESOURCE:
-        resources = get_learning_resources(
-            user, subject=_named_subject(entities), query=message
-        )
+        # A student's own answer is ranked from their records first. Other
+        # roles, and a student whose records produce nothing, keep the
+        # approved keyword lookup.
+        resources = []
+        if user.role == "student":
+            target = resolve_target_student(user)
+            if target is not None:
+                resources = get_performance_learning_resources(
+                    target, subject=_named_subject(entities)
+                )
+        if not resources:
+            resources = get_learning_resources(
+                user, subject=_named_subject(entities), query=message
+            )
         data["resources"] = resources
     elif intent == ChatIntent.ASK_AT_RISK_STUDENTS:
         summary = get_at_risk_students(user)
@@ -1275,6 +1441,26 @@ def handle_message(
         summary = get_school_summary(user)
         if summary is not None:
             data["school_summary"] = summary
+    elif intent == ChatIntent.ASK_INTERVENTION_STRATEGY and user.role == "guidance":
+        # 6.3.4. The strategy table is fixed and the records never leave the
+        # server: no name, grade, note or attendance value is sent to Gemini.
+        from apps.chatbot.interventions import (
+            resolve_student,
+            student_intervention_plan,
+            top_intervention_candidates,
+        )
+
+        target, status = resolve_student(message)
+        if status == "found":
+            data["intervention_recommendations"] = student_intervention_plan(
+                target
+            )
+        elif status == "ambiguous":
+            data["intervention_ambiguous"] = True
+        else:
+            candidates = top_intervention_candidates(limit=3)
+            if candidates:
+                data["intervention_candidates"] = candidates
     elif intent == ChatIntent.ASK_ASSESSMENT and user.role in (
         "faculty",
         "guidance",

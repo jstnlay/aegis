@@ -2040,6 +2040,21 @@ class GuidanceStudentDirectoryTest(GuidanceTestBase):
         self.assertEqual(row["resultCount"], 0)
         self.assertEqual(row["atRiskLevel"], "high")
 
+    def test_section_and_grade_level_are_reported(self):
+        RiskAlert.objects.create(
+            student=self.student_profile,
+            risk_level="high",
+            risk_factors=[],
+            source="manual",
+            status="active",
+            generated_at=timezone.now(),
+        )
+
+        row = self._directory()[str(self.student_profile.id)]
+
+        self.assertEqual(row["section"], "Einstein")
+        self.assertEqual(row["gradeLevel"], "Grade 7")
+
     def test_only_open_alerts_count(self):
         for status_value, level in (("active", "high"), ("resolved", "high")):
             RiskAlert.objects.create(

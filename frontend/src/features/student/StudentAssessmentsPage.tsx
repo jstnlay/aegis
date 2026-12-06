@@ -47,6 +47,12 @@ function PageHeading() {
         Assessments your teachers have deployed to you. Open one to answer its
         questions.
       </p>
+      <p
+        role="note"
+        className="mt-1 rounded-md border border-dashed border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
+      >
+        The AEGIS assistant is unavailable while you are taking an assessment.
+      </p>
     </div>
   )
 }

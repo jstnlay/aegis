@@ -130,6 +130,7 @@ export interface FacultyTargetStudent {
   name: string
   studentId: string | null
   sectionName: string | null
+  gradeLevel: string | null
 }
 
 /** `POST /assessments/assessments/` body for a faculty member. */
@@ -235,6 +236,7 @@ export function useFacultyTargetStudents() {
         student_name: string
         student_id: string
         section_name: string | null
+        grade_level_name: string | null
       }>("/academics/enrollments/")
 
       const byStudent = new Map<string, FacultyTargetStudent>()
@@ -245,6 +247,7 @@ export function useFacultyTargetStudents() {
             name: row.student_name,
             studentId: row.student_id || null,
             sectionName: row.section_name ?? null,
+            gradeLevel: row.grade_level_name ?? null,
           })
         }
       }

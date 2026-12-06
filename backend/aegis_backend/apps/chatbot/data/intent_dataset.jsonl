@@ -183,3 +183,9 @@
 {"text": "how many students are in the school", "intent": "ask_school_summary"}
 {"text": "ilang estudyante sa school", "intent": "ask_school_summary"}
 {"text": "school totals", "intent": "ask_school_summary"}
+{"text": "recommend an intervention for a student", "intent": "ask_intervention_strategy"}
+{"text": "intervention strategy for this learner", "intent": "ask_intervention_strategy"}
+{"text": "what should i do for a student with warnings", "intent": "ask_intervention_strategy"}
+{"text": "behavioral and academic pattern", "intent": "ask_intervention_strategy"}
+{"text": "ano ang gagawin ko para sa estudyante", "intent": "ask_intervention_strategy"}
+{"text": "paano matulungan ang bata", "intent": "ask_intervention_strategy"}

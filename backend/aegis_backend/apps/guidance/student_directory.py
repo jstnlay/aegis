@@ -175,7 +175,7 @@ def build_directory(
     profiles = {
         profile.id: profile
         for profile in StudentProfile.objects.filter(id__in=student_ids)
-        .select_related("user")
+        .select_related("user", "section", "grade_level")
     }
 
     rows = []
@@ -201,6 +201,12 @@ def build_directory(
                 "id": str(profile.id),
                 "name": profile.user.get_full_name(),
                 "code": profile.student_id,
+                # Current placement, so a counselor can filter the target list
+                # by section or grade without a second roster request.
+                "section": profile.section.name if profile.section else None,
+                "gradeLevel": (
+                    profile.grade_level.name if profile.grade_level else None
+                ),
                 "latestActivity": latest.date().isoformat() if latest else None,
                 "openAlertCount": alert_counts.get(student_id, 0),
                 "atRiskLevel": _RANK_TO_LEVEL.get(

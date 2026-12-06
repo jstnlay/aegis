@@ -2,6 +2,7 @@ import { ClipboardCheck } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react"
 
 import { Badge } from "@/components/ui/badge"
+import { StudentTargetPicker } from "@/components/assessments/StudentTargetPicker"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -118,14 +119,6 @@ function NewAssessmentDialog({
   const parsedLimit = timeLimit.trim() === "" ? null : Number(timeLimit)
   const limitInvalid =
     parsedLimit !== null && (!Number.isInteger(parsedLimit) || parsedLimit <= 0)
-
-  function toggleTarget(id: string) {
-    setTargetIds((current) =>
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [...current, id]
-    )
-  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -257,26 +250,19 @@ function NewAssessmentDialog({
               </p>
             ) : (
               <>
-                <div className="flex flex-wrap gap-1.5">
-                  {students.map((student) => {
-                    const selected = targetIds.includes(student.id)
-                    return (
-                      <Button
-                        key={student.id}
-                        type="button"
-                        size="sm"
-                        variant={selected ? "secondary" : "outline"}
-                        aria-pressed={selected}
-                        onClick={() => toggleTarget(student.id)}
-                      >
-                        {student.name}
-                      </Button>
-                    )
-                  })}
-                </div>
+                <StudentTargetPicker
+                  items={students.map((student) => ({
+                    id: student.id,
+                    name: student.name,
+                    code: student.studentId,
+                    section: student.sectionName,
+                    gradeLevel: student.gradeLevel,
+                  }))}
+                  selectedIds={targetIds}
+                  onChange={setTargetIds}
+                />
                 <p className="text-xs text-muted-foreground">
-                  {targetIds.length} selected. Only students in your own
-                  sections are listed.
+                  Only students in your own sections are listed.
                 </p>
               </>
             )}
@@ -436,29 +422,17 @@ function GenerateDraftDialog({
                 No students in your sections to target yet.
               </p>
             ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {students.map((student) => {
-                  const selected = targetIds.includes(student.id)
-                  return (
-                    <Button
-                      key={student.id}
-                      type="button"
-                      size="sm"
-                      variant={selected ? "secondary" : "outline"}
-                      aria-pressed={selected}
-                      onClick={() =>
-                        setTargetIds((current) =>
-                          current.includes(student.id)
-                            ? current.filter((item) => item !== student.id)
-                            : [...current, student.id]
-                        )
-                      }
-                    >
-                      {student.name}
-                    </Button>
-                  )
-                })}
-              </div>
+              <StudentTargetPicker
+                items={students.map((student) => ({
+                  id: student.id,
+                  name: student.name,
+                  code: student.studentId,
+                  section: student.sectionName,
+                  gradeLevel: student.gradeLevel,
+                }))}
+                selectedIds={targetIds}
+                onChange={setTargetIds}
+              />
             )}
           </fieldset>
 

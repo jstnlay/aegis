@@ -497,6 +497,35 @@ describe("assessment authoring", () => {
     expect(payload).not.toHaveProperty("is_published")
   })
 
+  it("sends the students chosen in the shared picker", async () => {
+    mockedPost.mockResolvedValue({ data: {} } as never)
+
+    renderPage()
+    await screen.findByText("Wellness Check-In")
+
+    fireEvent.click(screen.getByRole("button", { name: /new assessment/i }))
+    const dialog = await screen.findByRole("dialog")
+
+    fireEvent.change(within(dialog).getByLabelText(/^title$/i), {
+      target: { value: "Targeted Check" },
+    })
+    fireEvent.click(
+      within(dialog).getByRole("checkbox", { name: /Ana Reyes/i })
+    )
+    expect(within(dialog).getByText("1 selected")).toBeInTheDocument()
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Create assessment" })
+    )
+
+    await waitFor(() => {
+      expect(mockedPost).toHaveBeenCalledWith(
+        "/assessments/assessments/",
+        expect.objectContaining({ target_students: ["sp-1"] })
+      )
+    })
+  })
+
   it("only offers students with guidance activity as targets", async () => {
     mockedFetchAllPages.mockImplementation(async (url: string) => {
       if (url.includes("/assessments/assessments/")) {

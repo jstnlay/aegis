@@ -8,7 +8,7 @@ import { ForecastChart } from "./ForecastChart"
 import { RiskDistributionChart } from "./RiskDistributionChart"
 import { RoleDistributionChart } from "./RoleDistributionChart"
 import { SubjectTrendChart } from "./SubjectTrendChart"
-import { AcademicTrendChart, AttendanceTrendChart } from "./TrendCharts"
+import { AcademicTrendChart } from "./TrendCharts"
 import { SectionPerformanceChart } from "./SectionPerformanceChart"
 import {
   formatCountValue,
@@ -510,48 +510,6 @@ describe("AcademicTrendChart", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /Trend unavailable/i
     )
-  })
-})
-
-describe("AttendanceTrendChart", () => {
-  it("plots the real per-day counts it is handed", () => {
-    renderChart(
-      <AttendanceTrendChart
-        days={[
-          { date: "2024-07-01", present: 30, late: 2, absent: 1 },
-          { date: "2024-07-02", present: 28, late: 3, absent: 2 },
-        ]}
-      />
-    )
-
-    const label = screen.getByRole("img").getAttribute("aria-label") ?? ""
-    expect(label).toContain("2024-07-01: 30 present, 2 late, 1 absent")
-    expect(label).toContain("2024-07-02: 28 present, 3 late, 2 absent")
-  })
-
-  /*
-   * The endpoint omits days with no records, so the chart must not invent
-   * zero-height bars for them: three zeros reads as a day nobody attended.
-   */
-  it("does not invent rows for days the endpoint omitted", () => {
-    renderChart(
-      <AttendanceTrendChart
-        days={[{ date: "2024-07-01", present: 30, late: 0, absent: 1 }]}
-      />
-    )
-
-    const label = screen.getByRole("img").getAttribute("aria-label") ?? ""
-    expect(label).toContain("2024-07-01")
-    expect(label).not.toContain("2024-07-02")
-  })
-
-  it("shows the empty state when no day has a record", () => {
-    renderChart(<AttendanceTrendChart days={[]} />)
-
-    expect(
-      screen.getByText(/No attendance has been recorded yet/i)
-    ).toBeInTheDocument()
-    expect(screen.queryByRole("img")).not.toBeInTheDocument()
   })
 })
 

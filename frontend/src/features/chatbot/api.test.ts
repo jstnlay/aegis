@@ -83,6 +83,14 @@ describe("suggestedPrompts", () => {
       }
     }
   })
+
+  it("offers guidance the intervention prompt it can actually answer", () => {
+    const prompts = suggestedPrompts("guidance")
+
+    expect(
+      prompts.some((p) => p.toLowerCase().includes("intervention"))
+    ).toBe(true)
+  })
 })
 
 describe("message length", () => {

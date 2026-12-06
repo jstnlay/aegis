@@ -4,14 +4,15 @@ TC-FAC-20).
 
 Builds server-authorized, role-scoped querysets for the authorized export
 kinds (grades / attendance / students, plus the faculty-only advisory class
-summary) and renders them to CSV or XLSX.  Exports always operate on
+summary) and renders them to CSV, XLSX or PDF.  Exports always operate on
 server-authorized querysets — never fetch unrestricted rows and filter
 afterward.
 
 Design lock-ins:
 - Students export is admin-only and anonymized by default (no email, DOB,
   guardian contact, password, hash, or temporary credentials).
-- Supported formats are CSV and XLSX only (no PDF, no .xls).
+- CSV stays a raw, re-importable data file.  XLSX and PDF carry the formal
+  report shell (letterhead, title, scope, totals, signatures).
 - Fixed column maps.  No arbitrary column selection, no generic
   export-everything endpoint.
 - Deterministic ordering so identical DB state yields identical output.
@@ -645,24 +646,113 @@ def render_csv(export_type, rows, columns=None):
     return ("\ufeff" + buffer.getvalue()).encode("utf-8")
 
 
-def render_xlsx(export_type, rows, columns=None):
+def render_xlsx(export_type, rows, columns=None, template=None, context=None):
     """
-    Render an ordered XLSX payload (openpyxl) with a stable header row.
+    Render an ordered XLSX payload with the formal report shell.
+
+    The sheet carries the school letterhead, report title, scope and prepared/
+    generated metadata above the table, and a totals block with signature
+    lines below it. The table header stays frozen and filterable.
     """
     from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
 
+    from .report_templates import summary_lines, template_for
+
     columns = columns if columns is not None else _COLUMN_MAP[export_type]
+    template = template or template_for(export_type)
+    context = context or {}
+    width = max(1, len(columns))
+
     wb = Workbook()
     ws = wb.active
-    ws.title = "Export"
-    ws.append(columns)
-    for row in rows:
-        ws.append([_format(row.get(col, "")) for col in columns])
-    # Freeze the header row for usability and stable column width.
-    ws.freeze_panes = "A2"
-    for idx in range(1, len(columns) + 1):
-        ws.column_dimensions[get_column_letter(idx)].width = 22
+    ws.title = "Report"
+
+    def merged(row_number, value, *, bold=False, size=11):
+        ws.merge_cells(
+            start_row=row_number,
+            start_column=1,
+            end_row=row_number,
+            end_column=width,
+        )
+        cell = ws.cell(row=row_number, column=1, value=value)
+        cell.font = Font(bold=bold, size=size)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    merged(1, context.get("school_name", ""), bold=True, size=15)
+    merged(2, context.get("campus_line", ""), size=9)
+    merged(3, template.title, bold=True, size=12)
+    merged(4, context.get("scope") or "All records in scope", size=9)
+    merged(
+        5,
+        f"Prepared by: {context.get('prepared_by') or '—'}    "
+        f"Generated: {context.get('generated_at') or ''}",
+        size=9,
+    )
+
+    header_row = 7
+    thin = Side(style="thin", color="999999")
+    border = Border(bottom=thin)
+    fill = PatternFill("solid", fgColor="D9E2F3")
+    for index, column in enumerate(columns, start=1):
+        cell = ws.cell(row=header_row, column=index, value=column)
+        cell.font = Font(bold=True, size=9)
+        cell.fill = fill
+        cell.border = border
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+
+    data_start = header_row + 1
+    for row_index, row in enumerate(rows, start=data_start):
+        for column_index, column in enumerate(columns, start=1):
+            # A cell beginning with a formula character is neutralized the same
+            # way the CSV renderer does it: a spreadsheet must not execute
+            # imported free text.
+            value = sanitize_export_cell(_format(row.get(column, "")))
+            cell = ws.cell(row=row_index, column=column_index, value=value)
+            cell.font = Font(size=9)
+            cell.alignment = Alignment(vertical="top")
+
+    last_data_row = data_start + len(rows) - 1
+    if rows:
+        ws.auto_filter.ref = (
+            f"A{header_row}:{get_column_letter(width)}{last_data_row}"
+        )
+    ws.freeze_panes = f"A{data_start}"
+
+    weights = template.column_weights
+    if len(weights) != len(columns) or not any(weights):
+        weights = (1,) * len(columns)
+    total_weight = sum(weights) or 1
+    for index, weight in enumerate(weights, start=1):
+        # Scale the relative weight onto a readable character width.
+        ws.column_dimensions[get_column_letter(index)].width = max(
+            8, min(44, round(weight / total_weight * 190))
+        )
+
+    summary_row = last_data_row + 2
+    for offset, line in enumerate(summary_lines(export_type, rows)):
+        merged(summary_row + offset, line, bold=offset == 0, size=9)
+
+    signature_row = summary_row + len(summary_lines(export_type, rows)) + 2
+    left_label, right_label = template.signature_labels
+    ws.cell(
+        row=signature_row,
+        column=1,
+        value=f"{left_label}: ______________________________",
+    ).font = Font(size=9)
+    right_column = max(1, width // 2 + 1)
+    ws.cell(
+        row=signature_row,
+        column=right_column,
+        value=f"{right_label}: ______________________________",
+    ).font = Font(size=9)
+    ws.cell(
+        row=signature_row + 1,
+        column=1,
+        value="Date: ____________________",
+    ).font = Font(size=9)
+
     buffer = io.BytesIO()
     wb.save(buffer)
     return buffer.getvalue()
@@ -679,28 +769,54 @@ def _pdf_cell(value, width, font_size):
     text = _pdf_text(value)
     # Helvetica's average glyph is about half the point size.
     limit = max(1, int(width / (font_size * 0.5)))
-    return text if len(text) <= limit else text[: max(0, limit - 1)] + "…"
+    if len(text) <= limit:
+        return text
+    if limit <= 3:
+        return text[:limit]
+    return text[: limit - 3] + "..."
 
 
-def render_pdf(export_type, rows, columns=None):
+def _pdf_centered(text, y, page_width, font_size):
+    """One centered text line, in points."""
+    text = _pdf_text(text)
+    width = len(text) * font_size * 0.5
+    return f"1 0 0 1 {(page_width - width) / 2:.1f} {y:.1f} Tm ({text}) Tj"
+
+
+def render_pdf(export_type, rows, columns=None, template=None, context=None):
     """
-    Render a landscape A4 table PDF with no third-party dependency.
+    Render a landscape A4 report PDF with no third-party dependency.
 
-    The output is deliberately plain: a header row, one line per record and
-    page numbers. It exists so Reports can offer a human-readable file that
-    needs no spreadsheet, not as a typeset document.
+    The shell is the school's formal report: letterhead, title, scope and
+    prepared-by metadata, a repeated table header, a totals block and blank
+    signature lines. The table wraps by truncating to the column width; a
+    value is never silently dropped, only shortened with an ellipsis.
     """
+    from .report_templates import summary_lines, template_for
+
     columns = columns if columns is not None else _COLUMN_MAP[export_type]
+    template = template or template_for(export_type)
+    context = context or {}
+
     page_width, page_height = 842, 595
-    margin = 24
-    font_size = 7
-    line_height = 10
+    margin = 32
+    font_size = 7.5
+    line_height = 11
+    table_header_y = 480
+    body_start_y = 462
+    body_bottom_y = 132
+
     table_width = page_width - 2 * margin
-    col_width = table_width / max(1, len(columns))
-    rows_per_page = int((page_height - 2 * margin - 28) / line_height)
+    weights = template.column_weights
+    if len(weights) != len(columns) or not any(weights):
+        weights = (1,) * len(columns)
+    total_weight = sum(weights) or 1
+    col_widths = [table_width * weight / total_weight for weight in weights]
+    rows_per_page = max(1, int((body_start_y - body_bottom_y) / line_height))
 
     body = [[_format(row.get(col, "")) for col in columns] for row in rows]
     pages = [body[i : i + rows_per_page] for i in range(0, len(body), rows_per_page)] or [[]]
+    summary = summary_lines(export_type, rows)
 
     objects = []
 
@@ -715,29 +831,79 @@ def render_pdf(export_type, rows, columns=None):
     page_ids = []
 
     for page_number, page_rows in enumerate(pages, start=1):
-        commands = ["BT"]
-        y = page_height - margin - 12
-        x = margin
-        for col in columns:
+        last_page = page_number == len(pages)
+        commands = [
+            # Letterhead rule and table-header rule.
+            f"0.8 w {margin} 537 m {page_width - margin} 537 l S",
+            f"0.6 w {margin} {table_header_y - 5} m {page_width - margin} {table_header_y - 5} l S",
+        ]
+
+        commands.append("BT")
+        commands.append(f"/F2 15 Tf")
+        commands.append(_pdf_centered(context.get("school_name", ""), 560, page_width, 15))
+        commands.append(f"/F1 9 Tf")
+        commands.append(_pdf_centered(context.get("campus_line", ""), 546, page_width, 9))
+        commands.append(f"/F2 12 Tf")
+        commands.append(_pdf_centered(template.title, 520, page_width, 12))
+
+        commands.append(f"/F1 8 Tf")
+        if context.get("scope"):
             commands.append(
-                f"/F2 {font_size} Tf 1 0 0 1 {x:.1f} {y:.1f} Tm "
-                f"({_pdf_cell(col, col_width, font_size)}) Tj"
+                f"1 0 0 1 {margin} 502 Tm ({_pdf_cell(context['scope'], table_width, 8)}) Tj"
             )
-            x += col_width
-        y -= line_height
+        prepared = f"Prepared by: {context.get('prepared_by') or '-'}"
+        generated = f"Generated: {context.get('generated_at') or ''}"
+        commands.append(f"1 0 0 1 {margin} 490 Tm ({_pdf_cell(prepared, table_width * 0.6, 8)}) Tj")
+        commands.append(
+            f"1 0 0 1 {page_width - margin - len(generated) * 4:.1f} 490 Tm ({_pdf_text(generated)}) Tj"
+        )
+
+        # Table header, repeated on every page.
+        commands.append(f"/F2 {font_size} Tf")
+        x = margin
+        for column, width in zip(columns, col_widths):
+            commands.append(
+                f"1 0 0 1 {x:.1f} {table_header_y:.1f} Tm "
+                f"({_pdf_cell(column, width, font_size)}) Tj"
+            )
+            x += width
+
         commands.append(f"/F1 {font_size} Tf")
+        y = body_start_y
         for record in page_rows:
             x = margin
-            for value in record:
+            for value, width in zip(record, col_widths):
                 commands.append(
                     f"1 0 0 1 {x:.1f} {y:.1f} Tm "
-                    f"({_pdf_cell(value, col_width, font_size)}) Tj"
+                    f"({_pdf_cell(value, width, font_size)}) Tj"
                 )
-                x += col_width
+                x += width
             y -= line_height
-            if y < margin + 12:
-                break
-        commands.append(f"1 0 0 1 {margin} {margin - 6} Tm (Page {page_number} of {len(pages)}) Tj")
+
+        if last_page:
+            commands.append("/F2 9 Tf")
+            for offset, line in enumerate(summary):
+                commands.append(
+                    f"1 0 0 1 {margin} {112 - offset * 11} Tm "
+                    f"({_pdf_cell(line, table_width, 9)}) Tj"
+                )
+            left_label, right_label = template.signature_labels
+            commands.append("/F1 8 Tf")
+            commands.append(
+                f"1 0 0 1 {margin} 76 Tm ({_pdf_text(left_label)}: ______________________________) Tj"
+            )
+            commands.append(
+                f"1 0 0 1 {page_width / 2 + 20:.1f} 76 Tm "
+                f"({_pdf_text(right_label)}: ______________________________) Tj"
+            )
+            commands.append(
+                f"1 0 0 1 {margin} 62 Tm (Date: ____________________) Tj"
+            )
+
+        commands.append("/F1 8 Tf")
+        commands.append(
+            _pdf_centered(f"Page {page_number} of {len(pages)}", 20, page_width, 8)
+        )
         commands.append("ET")
         stream = "\n".join(commands).encode("latin-1", "replace")
         content_id = add(
@@ -775,13 +941,15 @@ def render_pdf(export_type, rows, columns=None):
     return out.getvalue()
 
 
-def build_export_payload(export_type, rows, file_format, columns=None):
+def build_export_payload(
+    export_type, rows, file_format, columns=None, template=None, context=None
+):
     """Return the raw file bytes for the given format."""
     if file_format == ExportFormat.CSV:
         return render_csv(export_type, rows, columns)
     if file_format == ExportFormat.PDF:
-        return render_pdf(export_type, rows, columns)
-    return render_xlsx(export_type, rows, columns)
+        return render_pdf(export_type, rows, columns, template, context)
+    return render_xlsx(export_type, rows, columns, template, context)
 
 
 def export_queryset_for(export_type, user):

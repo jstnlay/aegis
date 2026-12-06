@@ -342,6 +342,37 @@ class SchoolWideAttendanceTrendView(APIView):
         )
 
 
+class SchoolWideAttendanceByTermView(APIView):
+    """
+    GET /api/v1/analytics/attendance-by-term/
+
+    Every term with its monthly attendance breakdown. Administrator-only, and
+    aggregate counts only. An invalid ``term_id`` is a 400, never a silent
+    fallback to every term: a caller that asked for one term must not receive a
+    school-wide file believing it is that term.
+    """
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        raw = request.query_params.get("term_id")
+        term_id = None
+        if raw:
+            try:
+                term_id = UUID(str(raw))
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "Invalid term filter."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(
+            {
+                "status": "ok",
+                "data": services.school_wide_attendance_by_term(term_id=term_id),
+            }
+        )
+
+
 class SubjectTrendsView(StaffAnalyticsView):
     """Subject performance trends."""
 

@@ -35,6 +35,11 @@ urlpatterns = [
         name="analytics-school-wide-attendance-trend",
     ),
     path(
+        "attendance-by-term/",
+        views.SchoolWideAttendanceByTermView.as_view(),
+        name="analytics-school-wide-attendance-by-term",
+    ),
+    path(
         "sections/<uuid:section_id>/performance/",
         views.SectionPerformanceView.as_view(),
         name="analytics-section-performance",

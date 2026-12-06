@@ -22,6 +22,7 @@ from apps.accounts.models import (
     User,
 )
 from apps.academics.models import (
+    AcademicTerm,
     AcademicYear,
     Enrollment,
     Grade,
@@ -557,7 +558,10 @@ class ExportFormatTest(ExportApiBase):
 
         wb = load_workbook(io.BytesIO(resp.content), data_only=True)
         ws = wb.active
-        header = [c.value for c in ws[1]]
+        # The formal shell puts the letterhead and title above the table.
+        self.assertEqual(ws["A1"].value, "His Care Christian Institute")
+        self.assertEqual(ws["A3"].value, "School-Wide Grade Report")
+        header = [c.value for c in ws[7]]
         self.assertEqual(
             header,
             [
@@ -566,6 +570,13 @@ class ExportFormatTest(ExportApiBase):
                 "letter_grade", "remarks", "status", "encoded_by",
             ],
         )
+        self.assertEqual(ws.freeze_panes, "A8")
+        summary = " ".join(
+            str(ws.cell(row=row, column=1).value or "")
+            for row in range(8, ws.max_row + 1)
+        )
+        self.assertIn("Records: 1", summary)
+        self.assertIn("Average score: 90.00", summary)
 
     def test_pdf_is_a_real_pdf(self):
         resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="pdf")
@@ -573,6 +584,21 @@ class ExportFormatTest(ExportApiBase):
         self.assertEqual(resp["Content-Type"], "application/pdf")
         self.assertTrue(resp.content.startswith(b"%PDF-"))
         self.assertIn('.pdf"', resp["Content-Disposition"])
+
+    def test_pdf_carries_formal_report_shell(self):
+        resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="pdf")
+        body = resp.content.decode("latin-1", "replace")
+        for needle in (
+            "His Care Christian Institute",
+            "School-Wide Grade Report",
+            "Prepared by: Ad Min",
+            "Records: 1",
+            "Average score: 90.00",
+            "Prepared by:",
+            "Reviewed by:",
+            "Page 1 of 1",
+        ):
+            self.assertIn(needle, body)
 
     def test_stable_expected_headers_grades(self):
         resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="csv")
@@ -601,6 +627,85 @@ class ExportFormatTest(ExportApiBase):
             rows[0],
             ["student_id", "student_name", "grade_level", "section", "enrollment_date", "is_active"],
         )
+
+
+# ---------------------------------------------------------------------------
+# Term-scoped formal reports
+# ---------------------------------------------------------------------------
+
+
+class ExportTermFilterTest(ExportApiBase):
+    def setUp(self):
+        super().setUp()
+        self.term = AcademicTerm.objects.create(
+            name="Filter Term",
+            academic_year="2025-2026",
+            start_date="2025-06-01",
+            end_date="2025-08-31",
+            is_active=True,
+        )
+        self.other_term = AcademicTerm.objects.create(
+            name="Other Term",
+            academic_year="2025-2026",
+            start_date="2025-09-01",
+            end_date="2025-12-31",
+            is_active=False,
+        )
+        self.grade = self._seed_grade()
+        self.grade.term = self.term
+        self.grade.save(update_fields=["term"])
+
+    def test_grades_export_narrows_to_the_selected_term(self):
+        resp = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="pdf",
+            term_id=str(self.term.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        body = resp.content.decode("latin-1", "replace")
+        self.assertIn("Filter Term", body)
+
+    def test_grade_from_another_term_is_not_included(self):
+        resp = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="csv",
+            term_id=str(self.other_term.id),
+        )
+        self.assertExportEmpty(resp)
+
+    def test_attendance_filters_by_the_term_calendar(self):
+        self._seed_attendance()
+        resp = self._get(
+            "/api/v1/data-import/exports/attendance/",
+            self.admin_user,
+            file_format="csv",
+            term_id=str(self.term.id),
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        rows = self._csv_rows(resp)
+        self.assertEqual(len(rows), 2)
+
+    def test_invalid_term_filter_is_rejected(self):
+        resp = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="csv",
+            term_id="not-a-uuid",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.json()["error"]["code"], ExportErrorCode.INVALID_FILTER)
+
+    def test_unknown_term_filter_is_rejected(self):
+        resp = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="csv",
+            term_id="00000000-0000-0000-0000-000000000000",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.json()["error"]["code"], ExportErrorCode.INVALID_FILTER)
 
 
 # ---------------------------------------------------------------------------

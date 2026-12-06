@@ -929,30 +929,52 @@ export function useSchoolWideAcademicTrend(academicYearId?: string | null) {
   })
 }
 
-/** Per-day attendance counts across the school. Administrator only. */
-export function useSchoolWideAttendanceTrend(range?: {
-  from?: string
-  to?: string
-}) {
-  const { termId } = useTermFilter()
-  return useQuery<AttendanceTrend, Error>({
-    queryKey: [
-      "analytics",
-      "school-wide-attendance-trend",
-      range?.from ?? "",
-      range?.to ?? "",
-      termId ?? "",
-    ],
+/** One month inside a term's attendance breakdown. */
+export interface AttendanceTermMonth {
+  month: string
+  label: string
+  present: number
+  late: number
+  absent: number
+  total: number
+  attendance_rate: number | null
+}
+
+/** One term with its monthly attendance breakdown. Administrator only. */
+export interface AttendanceTermSummary {
+  term_id: string
+  term_name: string
+  academic_year: string
+  is_active: boolean
+  start_date: string | null
+  end_date: string | null
+  present: number
+  late: number
+  absent: number
+  total: number
+  attendance_rate: number | null
+  months: AttendanceTermMonth[]
+}
+
+export interface AttendanceByTerm {
+  terms: AttendanceTermSummary[]
+}
+
+/**
+ * Every term with its monthly attendance detail.
+ *
+ * Unlike the per-day endpoint this is not pinned to the global term filter:
+ * the explorer is the term picker, so it needs every term before the reader
+ * chooses one.
+ */
+export function useSchoolWideAttendanceByTerm() {
+  return useQuery<AttendanceByTerm, Error>({
+    queryKey: ["analytics", "school-wide-attendance-by-term"],
     queryFn: async () => {
-      const params = new URLSearchParams()
-      if (range?.from) params.set("date_from", range.from)
-      if (range?.to) params.set("date_to", range.to)
-      if (termId) params.set("term_id", termId)
-      const query = params.toString()
       const { data } = await apiClient.get<{
         status: string
-        data: AttendanceTrend
-      }>(`/analytics/attendance-trend/${query ? `?${query}` : ""}`)
+        data: AttendanceByTerm
+      }>("/analytics/attendance-by-term/")
       return data.data
     },
   })

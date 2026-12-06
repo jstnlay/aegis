@@ -79,6 +79,13 @@ export function AppShell() {
     setChatOpen(false)
   }
 
+  // No AEGIS assistant while a student sits an assessment. The launcher is
+  // removed from the DOM, not hidden: a visible-but-hidden control stays
+  // focusable and screen-readable.
+  const isAssessmentRoute = /^\/app\/student\/assessments(?:\/|$)/.test(
+    location.pathname
+  )
+
   /*
    * PH11.11: return focus to the hamburger button when the drawer closes.
    *
@@ -195,7 +202,7 @@ export function AppShell() {
         on dashboards outside the parent portal. It opens/closes the same ChatbotPanel without
         navigating, and the transcript is still discarded on close.
       */}
-      {user?.role !== "parent" && (
+      {user?.role !== "parent" && !isAssessmentRoute && (
         <div className="fixed right-4 bottom-4 z-50 flex flex-col items-end gap-3">
           {chatOpen && (
             <div

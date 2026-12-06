@@ -476,6 +476,15 @@ class ExportViewMixin(APIView):
     def _param(self, name, default=None):
         return self.request.query_params.get(name, default)
 
+    def _parse_uuid(self, param, value):
+        try:
+            return UUID(value)
+        except (ValueError, AttributeError, TypeError):
+            raise ExportError(
+                ExportErrorCode.INVALID_FILTER,
+                f"Invalid {param.replace('_', ' ')} filter.",
+            )
+
     def _apply_filters(self, qs):
         """
         Narrow the export scope with optional query parameters.
@@ -484,27 +493,76 @@ class ExportViewMixin(APIView):
         can never widen access: a faculty member asking for another section
         still gets the intersection of the filter and their own scope.
         """
-        if self.export_type != ExportType.GRADES:
+        self._report_term = None
+
+        if self.export_type == ExportType.GRADES:
+            filters = (
+                ("section", "subject_assignment__section_id"),
+                ("subject", "subject_assignment__subject_id"),
+                ("grading_period", "grading_period_id"),
+            )
+            for param, lookup in filters:
+                value = self._param(param)
+                if not value:
+                    continue
+                qs = qs.filter(**{lookup: self._parse_uuid(param, value)})
+
+        term_value = self._param("term_id")
+        if not term_value:
             return qs
 
-        filters = (
-            ("section", "subject_assignment__section_id"),
-            ("subject", "subject_assignment__subject_id"),
-            ("grading_period", "grading_period_id"),
-        )
-        for param, lookup in filters:
-            value = self._param(param)
-            if not value:
-                continue
-            try:
-                parsed = UUID(value)
-            except (ValueError, AttributeError, TypeError):
-                raise ExportError(
-                    ExportErrorCode.INVALID_FILTER,
-                    f"Invalid {param.replace('_', ' ')} filter.",
+        from apps.academics.models import AcademicTerm
+
+        term = AcademicTerm.objects.filter(
+            pk=self._parse_uuid("term", term_value)
+        ).first()
+        if term is None:
+            raise ExportError(
+                ExportErrorCode.INVALID_FILTER,
+                "The selected term does not exist.",
+            )
+
+        # Grades carry the term directly. Attendance and counseling records
+        # are dated, so they filter by the term's calendar: older attendance
+        # rows predate the term column and would otherwise disappear.
+        if self.export_type == ExportType.GRADES:
+            qs = qs.filter(term=term)
+        elif self.export_type in (
+            ExportType.ATTENDANCE,
+            ExportType.GUIDANCE_RECORDS,
+        ):
+            date_field = (
+                "date" if self.export_type == ExportType.ATTENDANCE else "session_date"
+            )
+            if term.start_date and term.end_date:
+                qs = qs.filter(
+                    **{f"{date_field}__range": (term.start_date, term.end_date)}
                 )
-            qs = qs.filter(**{lookup: parsed})
+            else:
+                qs = qs.none()
+        else:
+            # The term does not scope this kind (students, advisory, the
+            # one-student guidance report). Refuse rather than silently
+            # returning a file the caller believes is term-filtered.
+            raise ExportError(
+                ExportErrorCode.INVALID_FILTER,
+                "This export does not support a term filter.",
+            )
+
+        self._report_term = term
         return qs
+
+    def _scope_label(self):
+        term = getattr(self, "_report_term", None)
+        if term is not None:
+            return f"{term.name} · {term.academic_year}"
+        if self.export_type in (
+            ExportType.GRADES,
+            ExportType.ATTENDANCE,
+            ExportType.GUIDANCE_RECORDS,
+        ):
+            return "All terms in scope"
+        return "All records in scope"
 
     def get(self, request, *args, **kwargs):
         file_format = (self._param("file_format") or "").lower()
@@ -583,9 +641,25 @@ class ExportViewMixin(APIView):
             )
 
         try:
+            from django.utils import timezone
+
+            from .report_templates import report_context, template_for
+
+            prepared_by = (
+                request.user.get_full_name().strip() or request.user.email
+            )
             payload = build_export_payload(
-                self.export_type, rows, file_format,
+                self.export_type,
+                rows,
+                file_format,
                 columns=columns_for(self.export_type, reimport),
+                template=template_for(self.export_type, request.user.role),
+                context=report_context(
+                    role=request.user.role,
+                    scope=self._scope_label(),
+                    prepared_by=prepared_by,
+                    generated_at=timezone.localtime(),
+                ),
             )
         except ExportError as exc:
             return self._export_error(exc)

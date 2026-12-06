@@ -1964,6 +1964,10 @@ export interface GuidanceStudent {
    * directory shows the first code it finds and otherwise renders an em-dash.
    */
   code: string | null
+  /** Current section name, or null when the profile has none. */
+  section: string | null
+  /** Current grade level name, or null when the profile has none. */
+  gradeLevel: string | null
   /** Latest of the student's activity dates, ISO `YYYY-MM-DD`. */
   latestActivity: string | null
   openAlertCount: number

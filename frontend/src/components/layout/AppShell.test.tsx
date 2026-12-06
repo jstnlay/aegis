@@ -87,6 +87,10 @@ function testRoutes() {
           <Route index element={<Navigate to="dashboard" replace />} />
           <Route path="dashboard" element={<RoleLandingPage />} />
           <Route
+            path="student/assessments"
+            element={<div>Student assessment route</div>}
+          />
+          <Route
             path="academics"
             element={
               <RequireRole allowedRoles={["faculty", "admin"]}>
@@ -498,6 +502,28 @@ describe("floating assistant", () => {
     expect(
       screen.queryByRole("log", { name: "Assistant conversation" })
     ).toBeNull()
+  })
+
+  /*
+   * Ma'am Abby's request: no assistant while a student sits an assessment.
+   * The launcher is removed from the DOM, not merely hidden, so it cannot be
+   * reached with Tab or read by a screen reader.
+   */
+  it("is absent on the student assessment route", async () => {
+    await renderAuthenticatedApp("student", "/app/student/assessments")
+
+    expect(await screen.findByText("Student assessment route")).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Open assistant" })
+    ).toBeNull()
+  })
+
+  it("is present on other student routes", async () => {
+    await renderAuthenticatedApp("student", "/app/dashboard")
+
+    expect(
+      await screen.findByRole("button", { name: "Open assistant" })
+    ).toBeInTheDocument()
   })
 })
 
