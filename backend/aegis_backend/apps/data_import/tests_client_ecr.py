@@ -321,9 +321,9 @@ class ClientEcrImportTest(TestCase):
 
     # ------------------------------------------------------------------ #
 
-    def _upload(self, level, import_type):
+    def _upload(self, level, import_type, term=None):
         """Upload one client workbook and let the request finish the job."""
-        return self._upload_file(_workbook(level), import_type)
+        return self._upload_file(_workbook(level), import_type, term)
 
     def _upload_file(self, path, import_type, term=None):
         """Upload any dataset file; ``term`` tags the rows as the form does."""
@@ -351,8 +351,22 @@ class ClientEcrImportTest(TestCase):
         job.refresh_from_db()
         return job
 
-    def _upload_all(self, import_type):
-        return [self._upload(level, import_type) for level in CLIENT_WORKBOOKS]
+    def _upload_all(self, import_type, term=None):
+        return [self._upload(level, import_type, term) for level in CLIENT_WORKBOOKS]
+
+    def _term_1(self):
+        """The academic term the client's own grade workbooks belong to."""
+        return AcademicTerm.objects.get(name="Term 1", academic_year="2026-2027")
+
+    def _client_grades(self):
+        """Every client grade workbook, tagged with its own term.
+
+        The workbooks are the school's Term 1 set. Leaving the term blank
+        tags the job with whatever is active today (Term 2 today), and every
+        row is then refused as a term mismatch, so the tests name the term
+        the way the import form's selector does.
+        """
+        return self._upload_all("grades", self._term_1())
 
     # ------------------------------------------------------------------ #
 
@@ -368,7 +382,7 @@ class ClientEcrImportTest(TestCase):
     def test_the_grades_import_cleanly(self):
         """The roster first: a grade resolves its learner through an enrollment."""
         self._upload_all("students")
-        jobs = self._upload_all("grades")
+        jobs = self._client_grades()
 
         self.assertEqual(
             [(job.processed_rows, job.error_rows) for job in jobs],
@@ -384,7 +398,7 @@ class ClientEcrImportTest(TestCase):
     def test_the_remarks_reach_the_imported_grade(self):
         """The COMMENT sheet is read on the upload path, not only in the reader."""
         self._upload_all("students")
-        self._upload_all("grades")
+        self._client_grades()
 
         grade = Grade.objects.get(
             student__student_id="136884180155",
@@ -395,7 +409,7 @@ class ClientEcrImportTest(TestCase):
 
     def test_a_learner_is_keyed_by_their_lrn(self):
         self._upload_all("students")
-        self._upload_all("grades")
+        self._client_grades()
 
         profile = StudentProfile.objects.get(student_id="136884180155")
         self.assertEqual(profile.user.get_full_name(), "Gabriel Andaya")
@@ -404,10 +418,10 @@ class ClientEcrImportTest(TestCase):
 
     def test_re_uploading_updates_the_record_in_place(self):
         self._upload_all("students")
-        self._upload_all("grades")
+        self._client_grades()
         before = Grade.objects.count()
 
-        jobs = self._upload_all("grades")
+        jobs = self._client_grades()
 
         self.assertEqual(
             [(job.processed_rows, job.error_rows) for job in jobs],
@@ -417,7 +431,7 @@ class ClientEcrImportTest(TestCase):
 
     def test_the_client_sections_are_readable_by_the_api(self):
         self._upload_all("students")
-        self._upload_all("grades")
+        self._client_grades()
 
         response = self.client.get("/api/v1/academics/sections/")
         self.assertEqual(response.status_code, 200)
@@ -429,7 +443,7 @@ class ClientEcrImportTest(TestCase):
     def test_the_adviser_sees_the_advisees_grades(self):
         """The adviser of a client section reads that section's grades."""
         self._upload_all("students")
-        self._upload_all("grades")
+        self._client_grades()
 
         adviser = User.objects.get(email="gerald.gutierrez@hccsi.aegis.local")
         self.client.force_authenticate(user=adviser)
@@ -447,7 +461,7 @@ class ClientEcrImportTest(TestCase):
         from apps.academics.models import AcademicYear, GradingPeriod
 
         self._upload_all("students")
-        self._upload_all("grades")
+        self._client_grades()
 
         # An imported grade is draft; finalizing is an administrator action.
         Grade.objects.filter(
@@ -473,7 +487,7 @@ class ClientEcrImportTest(TestCase):
     def test_the_client_grades_export_round_trip(self):
         """The re-importable export of a client class uploads back unchanged."""
         self._upload_all("students")
-        self._upload_all("grades")
+        self._client_grades()
         section = Section.objects.get(name="Timothy", grade_level__level_number=7)
 
         response = self.client.get(
@@ -499,7 +513,11 @@ class ClientEcrImportTest(TestCase):
         )
         reimport = self.client.post(
             "/api/v1/data-import/jobs/",
-            {"file": upload, "import_type": "grades"},
+            {
+                "file": upload,
+                "import_type": "grades",
+                "term_id": str(self._term_1().pk),
+            },
             format="multipart",
         )
         self.assertEqual(reimport.status_code, 201, reimport.data)
