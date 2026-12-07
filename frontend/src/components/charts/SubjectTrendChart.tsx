@@ -22,21 +22,19 @@ import {
   SCORE_TICKS,
   formatScoreValue,
 } from "@/components/charts/chart-config"
-import { useSubjectTrends, type GradingPeriodRef } from "@/features/admin/api"
+import { useSubjectTrends, type SubjectTrendData } from "@/features/admin/api"
 
 /**
  * Subject performance across grading periods, from
  * `/analytics/subjects/trends/`.
  *
- * Period order
- * ------------
- * The endpoint keys periods by *name* (`subject_trends[subject][period]`), so
- * the order they arrive in is not the academic order. Sorting those names
- * alphabetically would give "Second Term" before "Third Term" and "First
- * Semester" in the wrong place. This chart therefore orders periods using
- * `GradingPeriod.order` fetched from the academic API — the same field the rest
- * of the app sorts periods by — and appends any period the endpoint returned
- * that has no matching record, rather than dropping it or inventing a position.
+ * Period order and identity
+ * -------------------------
+ * The endpoint keys each average by grading-period id and returns the period
+ * metadata (`name`, `order`, `end_date`, `term`, `academic_year`). Ordering by
+ * name would put "Second Term" before "Third Term" and merge the same quarter
+ * from two school years into one point. Ids keep them apart, and the axis label
+ * adds the school year whenever the chart spans more than one.
  *
  * The palette holds five distinguishable colours, so a chart with more than
  * five subjects plots the first five and states plainly how many were not
@@ -52,48 +50,46 @@ interface TrendPoint {
 }
 
 function toPoints(
-  trends: Record<string, Record<string, number>>,
-  periodOrder: readonly GradingPeriodRef[],
+  data: SubjectTrendData,
   subjects: readonly string[]
 ): TrendPoint[] {
-  // Academic order first, then any period the trends mention that the academic
-  // API does not list, ordered by name so the result is still deterministic.
-  const known = new Set(periodOrder.map((period) => period.name))
-  const extra = new Set<string>()
-  for (const byPeriod of Object.values(trends)) {
-    for (const periodName of Object.keys(byPeriod)) {
-      if (!known.has(periodName)) extra.add(periodName)
-    }
-  }
-  const order = [
-    ...periodOrder.map((period) => period.name),
-    ...Array.from(extra).sort(),
-  ]
+  const periods = data.periods
+  const years = new Set(
+    periods
+      .map((period) => period.academic_year)
+      .filter((year): year is string => Boolean(year))
+  )
+  const includeYear = years.size > 1
 
-  return order.map((periodName) => {
-    const point: TrendPoint = { period: periodName }
+  return periods.map((period) => {
+    const point: TrendPoint = {
+      period:
+        includeYear && period.academic_year
+          ? `${period.period} · ${period.academic_year}`
+          : period.period,
+    }
     for (const subject of subjects) {
       // A subject with no grades in a period is left null, not zero: the gap is
       // meaningful, and a zero would read as a failing score.
-      point[subject] = trends[subject]?.[periodName] ?? null
+      point[subject] = data.trends[subject]?.[period.period_id] ?? null
     }
     return point
   })
 }
 
 export function SubjectTrendChart({
-  periodOrder,
+  months,
 }: {
-  periodOrder: readonly GradingPeriodRef[]
+  months?: number | null
 }) {
-  const query = useSubjectTrends()
-  const trends = query.data ?? {}
+  const query = useSubjectTrends(months)
+  const data = query.data ?? { trends: {}, periods: [] }
 
-  const allSubjects = Object.keys(trends).sort()
+  const allSubjects = Object.keys(data.trends).sort()
   const subjects = allSubjects.slice(0, MAX_SERIES)
   const omitted = allSubjects.length - subjects.length
 
-  const points = toPoints(trends, periodOrder, subjects)
+  const points = toPoints(data, subjects)
   const hasAnyValue = points.some((point) =>
     subjects.some((subject) => point[subject] !== null)
   )

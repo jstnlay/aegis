@@ -4,6 +4,7 @@ import { useMemo, useState, type FormEvent } from "react"
 import { Badge } from "@/components/ui/badge"
 import { StudentTargetPicker } from "@/components/assessments/StudentTargetPicker"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import {
   Card,
   CardContent,
@@ -49,6 +50,7 @@ import {
   useAssessmentCompletion,
   useCreateFacultyAssessment,
   useCreateFacultyAssessmentQuestion,
+  useDeleteFacultyAssessment,
   useDeployFacultyAssessment,
   useFacultyAssessments,
   useFacultyAssessmentQuestions,
@@ -1113,9 +1115,13 @@ export function FacultyAssessmentsPage() {
   const resultsQuery = useFacultyAssessmentResults()
   const studentsQuery = useFacultyTargetStudents()
   const deploy = useDeployFacultyAssessment()
+  const remove = useDeleteFacultyAssessment()
 
   const [status, setStatus] = useState<StatusFilter>("all")
   const [search, setSearch] = useState("")
+  const [deleteTarget, setDeleteTarget] = useState<FacultyAssessment | null>(
+    null
+  )
 
   const assessments = useMemo(
     () => assessmentsQuery.data ?? [],
@@ -1208,6 +1214,9 @@ export function FacultyAssessmentsPage() {
 
           {deploy.isError ? (
             <ErrorNote message={normalizeApiError(deploy.error).message} />
+          ) : null}
+          {remove.isError ? (
+            <ErrorNote message={normalizeApiError(remove.error).message} />
           ) : null}
 
           {assessmentsQuery.isLoading ? (
@@ -1351,6 +1360,18 @@ export function FacultyAssessmentsPage() {
                           Deployed. The server blocks a second deploy.
                         </span>
                       )}
+                      {!assessment.is_published ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="text-destructive hover:text-destructive"
+                          aria-label={`Delete ${assessment.title}`}
+                          onClick={() => setDeleteTarget(assessment)}
+                        >
+                          Delete
+                        </Button>
+                      ) : null}
                     </div>
 
                     {assessment.ai_generated &&
@@ -1383,14 +1404,36 @@ export function FacultyAssessmentsPage() {
         </CardContent>
       </Card>
 
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) setDeleteTarget(null)
+        }}
+        title="Delete this draft?"
+        description={
+          deleteTarget
+            ? `"${deleteTarget.title}" and its questions will be removed. This cannot be undone.`
+            : ""
+        }
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (!deleteTarget) return
+          remove.mutate(
+            { id: deleteTarget.id },
+            { onSuccess: () => setDeleteTarget(null) }
+          )
+        }}
+      />
+
       <p className="text-xs text-muted-foreground">
         The server scopes this list to academic assessments you created. An
-        assessment starts as a draft, cannot be deployed without at least one
-        question, and once published its questions can still be corrected but
-        not added or removed. An AI-generated draft additionally needs a human
-        approval before the server will publish it. Percentages are
-        0&ndash;100, not a 0&ndash;1 ratio. Wellness and behavioral assessments
-        remain on the guidance assessments page.
+        assessment starts as a draft and can be deleted while it is one. It
+        cannot be deployed without at least one question, and once published its
+        questions can still be corrected but not added or removed. An
+        AI-generated draft additionally needs a human approval before the server
+        will publish it. Percentages are 0&ndash;100, not a 0&ndash;1 ratio.
+        Wellness and behavioral assessments remain on the guidance assessments
+        page.
       </p>
     </div>
   )

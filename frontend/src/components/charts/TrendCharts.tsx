@@ -40,13 +40,30 @@ import { useSchoolWideAcademicTrend } from "@/features/admin/api"
  * A period whose grades carry no score reports `average: null` and is plotted as
  * a gap rather than a zero — a zero would assert a failing average that the
  * database does not contain.
+ *
+ * When the chart reads more than one school year, the axis labels carry the
+ * year. Both years have a "1st Quarter", and the same label twice would read
+ * as one period measured twice rather than two separate school years.
  */
-export function AcademicTrendChart() {
-  const query = useSchoolWideAcademicTrend()
+export function AcademicTrendChart({
+  months,
+}: {
+  months?: number | null
+}) {
+  const query = useSchoolWideAcademicTrend(undefined, months)
   const periods = query.data?.periods ?? []
+  const years = new Set(
+    periods
+      .map((period) => period.academic_year)
+      .filter((year): year is string => Boolean(year))
+  )
+  const includeYear = years.size > 1
 
   const points = periods.map((period) => ({
-    period: period.period,
+    period:
+      includeYear && period.academic_year
+        ? `${period.period} · ${period.academic_year}`
+        : period.period,
     // Kept as the raw number (or null) so Recharts draws a gap, not a zero.
     average: toChartValue(period.average),
     gradesCounted: period.grade_count,

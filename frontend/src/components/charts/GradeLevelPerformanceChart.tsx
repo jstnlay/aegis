@@ -54,8 +54,12 @@ function toBars(rows: readonly GradeLevelComparison[]): BarDatum[] {
   })
 }
 
-export function GradeLevelPerformanceChart() {
-  const query = useGradeLevelComparison()
+export function GradeLevelPerformanceChart({
+  months,
+}: {
+  months?: number | null
+}) {
+  const query = useGradeLevelComparison(months)
   const bars = toBars(query.data ?? [])
 
   return (

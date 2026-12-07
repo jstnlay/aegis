@@ -103,7 +103,7 @@
  */
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useMemo } from "react"
+import { useCallback } from "react"
 
 import { apiClient } from "@/lib/api"
 import { filenameFromDisposition } from "@/lib/export"
@@ -781,36 +781,43 @@ export function useRiskDistribution() {
  * `{status, data: {grade_levels: [...]}}` — note the data object wraps the
  * array, unlike `school-wide` whose data *is* the object.
  */
-export function useGradeLevelComparison() {
+export function useGradeLevelComparison(months?: number | null) {
   const { termId } = useTermFilter()
   return useQuery<GradeLevelComparison[], Error>({
-    queryKey: ["analytics", "grade-level-comparison", termId ?? ""],
+    queryKey: [
+      "analytics",
+      "grade-level-comparison",
+      termId ?? "",
+      months ?? "all",
+    ],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: { grade_levels: GradeLevelComparison[] }
-      }>(termQuery("/analytics/grade-levels/comparison/", termId))
+      }>(analyticsQuery("/analytics/grade-levels/comparison/", termId, months))
       return data.data.grade_levels
     },
   })
 }
 
-/**
- * One grading period's identity, for ordering a period axis.
- *
- * `/analytics/subjects/trends/` keys its periods by name, so a trend chart
- * needs the academic order from somewhere. `GradingPeriod.order` is the field
- * the rest of the app already sorts periods by.
- */
-export interface GradingPeriodRef {
-  id: string
-  name: string
-  order: number
-}
-
 /* ========================================================================== */
 /* 9b PH11.10 trends — real per-period and per-day series                       */
 /* ========================================================================== */
+
+/**
+ * A grading period's identity, term and year, for ordering a trend axis.
+ *
+ * Keyed by id rather than name: two school years both have a "1st Quarter", and
+ * the name alone cannot tell them apart.
+ */
+export interface GradingPeriodTrendRef {
+  period_id: string
+  period: string
+  order: number
+  end_date?: string | null
+  term?: string | null
+  academic_year?: string | null
+}
 
 /**
  * One grading period's average for one student.
@@ -822,10 +829,7 @@ export interface GradingPeriodRef {
  * `average` is `number | null`. Null means the period has recorded grades but no
  * score on any of them, which is a gap in the record rather than a zero.
  */
-export interface AcademicTrendPeriod {
-  period_id: string
-  period: string
-  order: number
+export interface AcademicTrendPeriod extends GradingPeriodTrendRef {
   average: number | null
   grade_count: number
 }
@@ -906,7 +910,10 @@ export function useStudentAttendanceTrend(
 }
 
 /** Per-period averages across the school. Staff or administrator. */
-export function useSchoolWideAcademicTrend(academicYearId?: string | null) {
+export function useSchoolWideAcademicTrend(
+  academicYearId?: string | null,
+  months?: number | null
+) {
   const { termId } = useTermFilter()
   return useQuery<{ periods: AcademicTrendPeriod[] }, Error>({
     queryKey: [
@@ -914,11 +921,13 @@ export function useSchoolWideAcademicTrend(academicYearId?: string | null) {
       "school-wide-academic-trend",
       academicYearId ?? "",
       termId ?? "",
+      months ?? "all",
     ],
     queryFn: async () => {
       const params = new URLSearchParams()
       if (academicYearId) params.set("academic_year", academicYearId)
       if (termId) params.set("term_id", termId)
+      if (months) params.set("months", String(months))
       const query = params.toString()
       const { data } = await apiClient.get<{
         status: string
@@ -1024,57 +1033,64 @@ export function useForecast(metric: ForecastMetric, months: number) {
   })
 }
 
-/** The grading periods, in academic order. */ export function useGradingPeriodOrder() {
-  const { list } = useAdminResource<GradingPeriod>({
-    resource: "grading-periods",
-    queryKey: ["admin", "grading-periods"],
-  })
-  return useMemo(
-    () =>
-      (list.data ?? [])
-        .map((period) => ({
-          id: period.id,
-          name: period.name,
-          order: period.order,
-        }))
-        .sort((a, b) => a.order - b.order),
-    [list.data]
-  )
-}
-
 /**
  * Subject averages per grading period.
  * `GET /analytics/subjects/trends/`.
  *
- * `{status, data: {subject_trends: {SUBJECT_CODE: {period_name: average}}}}`.
- * Periods are keyed by name, so callers order the axis themselves.
+ * `subject_trends` is keyed by grading-period id, and `periods` carries the
+ * academic order plus term/year labels. Ids matter: two school years both have
+ * a "1st Quarter", and keying by name merged them into one wrong average.
  */
-export function useSubjectTrends() {
+export interface SubjectTrendData {
+  trends: Record<string, Record<string, number>>
+  periods: GradingPeriodTrendRef[]
+}
+
+export function useSubjectTrends(months?: number | null) {
   const { termId } = useTermFilter()
-  return useQuery<Record<string, Record<string, number>>, Error>({
-    queryKey: ["analytics", "subject-trends", termId ?? ""],
+  return useQuery<SubjectTrendData, Error>({
+    queryKey: ["analytics", "subject-trends", termId ?? "", months ?? "all"],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
-        data: { subject_trends: Record<string, Record<string, number>> }
-      }>(termQuery("/analytics/subjects/trends/", termId))
-      return data.data.subject_trends
+        data: {
+          subject_trends: Record<string, Record<string, number>>
+          periods: GradingPeriodTrendRef[]
+        }
+      }>(analyticsQuery("/analytics/subjects/trends/", termId, months))
+      return {
+        trends: data.data.subject_trends,
+        periods: data.data.periods ?? [],
+      }
     },
   })
 }
 
 /** `{status, data}` for one section. `GET /analytics/sections/{id}/performance/`. */
-export function useSectionPerformance(sectionId: string | null) {
+export function useSectionPerformance(
+  sectionId: string | null,
+  months?: number | null
+) {
   const { termId } = useTermFilter()
   return useQuery<SectionPerformance, Error>({
-    queryKey: ["analytics", "section-performance", sectionId, termId ?? ""],
+    queryKey: [
+      "analytics",
+      "section-performance",
+      sectionId,
+      termId ?? "",
+      months ?? "all",
+    ],
     enabled: Boolean(sectionId),
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: SectionPerformance
       }>(
-        termQuery(`/analytics/sections/${sectionId ?? ""}/performance/`, termId)
+        analyticsQuery(
+          `/analytics/sections/${sectionId ?? ""}/performance/`,
+          termId,
+          months
+        )
       )
       return data.data
     },
@@ -1090,6 +1106,25 @@ export function useSectionPerformance(sectionId: string | null) {
  */
 function termQuery(path: string, termId: string | null): string {
   return termId ? `${path}?term_id=${termId}` : path
+}
+
+/**
+ * Add the term scope and optional month window to an analytics request.
+ *
+ * A missing term means every term: the server then reports Term 1 to Term 3
+ * and earlier school years instead of only the active one. A missing month
+ * window means all recorded periods.
+ */
+function analyticsQuery(
+  path: string,
+  termId: string | null,
+  months?: number | null
+): string {
+  const params = new URLSearchParams()
+  if (termId) params.set("term_id", termId)
+  if (months) params.set("months", String(months))
+  const query = params.toString()
+  return query ? `${path}?${query}` : path
 }
 
 /* ========================================================================== */

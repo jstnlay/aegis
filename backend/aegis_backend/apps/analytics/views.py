@@ -27,6 +27,22 @@ def _term_id(request):
         return None
 
 
+def _months(request):
+    """Read the optional month window, ignoring a non-positive or bad value.
+
+    The window bounds academic trends to grading periods that ended inside it.
+    A missing value means all recorded periods, which is the default report.
+    """
+    raw = request.query_params.get("months")
+    if not raw:
+        return None
+    try:
+        months = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return months if months > 0 else None
+
+
 class BaseAnalyticsView(APIView):
     """Base class - authenticated; role checks in view methods."""
 
@@ -136,7 +152,10 @@ class SectionPerformanceView(StaffAnalyticsView):
 
         academic_year_id = request.query_params.get("academic_year")
         result = services.section_performance(
-            section, academic_year_id, term_id=_term_id(request)
+            section,
+            academic_year_id,
+            term_id=_term_id(request),
+            months=_months(request),
         )
         return Response({"status": "ok", "data": result})
 
@@ -145,7 +164,9 @@ class GradeLevelComparisonView(StaffAnalyticsView):
     """Comparing performance across grade levels (staff/admin)."""
 
     def get(self, request):
-        result = services.grade_level_comparison(term_id=_term_id(request))
+        result = services.grade_level_comparison(
+            term_id=_term_id(request), months=_months(request)
+        )
         return Response({"status": "ok", "data": result})
 
 
@@ -237,7 +258,9 @@ class StudentAcademicTrendView(_StudentScopedAnalyticsView):
             {
                 "status": "ok",
                 "data": services.student_period_trend(
-                    student, term_id=_term_id(request)
+                    student,
+                    term_id=_term_id(request),
+                    months=_months(request),
                 ),
             }
         )
@@ -308,7 +331,9 @@ class SchoolWideAcademicTrendView(StaffAnalyticsView):
             {
                 "status": "ok",
                 "data": services.school_wide_period_trend(
-                    academic_year_id, term_id=_term_id(request)
+                    academic_year_id,
+                    term_id=_term_id(request),
+                    months=_months(request),
                 ),
             }
         )
@@ -379,7 +404,9 @@ class SubjectTrendsView(StaffAnalyticsView):
     def get(self, request):
         academic_year_id = request.query_params.get("academic_year")
         result = services.subject_trends(
-            academic_year_id, term_id=_term_id(request)
+            academic_year_id,
+            term_id=_term_id(request),
+            months=_months(request),
         )
         return Response({"status": "ok", "data": result})
 

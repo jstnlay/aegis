@@ -243,6 +243,22 @@ class BulkCodesTest(_BulkBase):
             all(code.max_uses == 1 for code in RoleAccessCode.objects.all())
         )
 
+    def test_xlsx_handout_carries_the_school_letterhead(self):
+        """The printed handout is a school document, not a bare grid."""
+        self.imported_student("LRN-1", "s1@example.com")
+
+        response = self.download("xlsx")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        import io
+
+        from openpyxl import load_workbook
+
+        ws = load_workbook(io.BytesIO(response.content)).active
+        self.assertEqual(ws["A1"].value, "His Care Christian Institute")
+        self.assertEqual(ws["A3"].value, "Student Activation Codes")
+        self.assertIn("Access Code", [c.value for c in ws[7]])
+
     def test_the_handout_names_each_learners_section(self):
         """A section column joins the number, for handing the slips out in class."""
         year = AcademicYear.objects.create(

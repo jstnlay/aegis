@@ -27,6 +27,59 @@ from .constants import ExportType
 DEFAULT_SCHOOL_NAME = "His Care Christian Institute"
 DEFAULT_CAMPUS_LINE = "of Santa Maria, Sto. Tomas Batangas Inc."
 
+#: Human labels for the export columns. CSV keeps the raw, re-importable keys;
+#: the PDF and XLSX are documents a person reads, so they use these instead of
+#: `student_id` / `grade_level`. An unlisted column falls back to a title-cased
+#: key, so a new export still renders without touching this table.
+COLUMN_LABELS: dict[str, str] = {
+    "student_id": "Student ID",
+    "student_name": "Student Name",
+    "student_number": "Student No.",
+    "grade_level": "Grade Level",
+    "section": "Section",
+    "subject_assignment": "Subject Assignment ID",
+    "subject_code": "Subject Code",
+    "subject_name": "Subject",
+    "grading_period": "Grading Period",
+    "score": "Score",
+    "letter_grade": "Letter Grade",
+    "remarks": "Remarks",
+    "status": "Status",
+    "encoded_by": "Encoded By",
+    "date": "Date",
+    "recorded_by": "Recorded By",
+    "enrollment_date": "Enrollment Date",
+    "is_active": "Active",
+    "attendance_present": "Present",
+    "attendance_late": "Late",
+    "attendance_absent": "Absent",
+    "attendance_total": "Attendance Total",
+    "grades_recorded": "Grades Recorded",
+    "grade_average": "Grade Average",
+    "item": "Item",
+    "detail": "Detail",
+    "first_name": "First Name",
+    "last_name": "Last Name",
+    "email": "Email",
+    "guardian_contact": "Guardian Contact",
+    "date_of_birth": "Date of Birth",
+    "session_date": "Session Date",
+    "session_time": "Session Time",
+    "session_type": "Session Type",
+    "concern_categories": "Concern Categories",
+    "session_notes": "Session Notes",
+    "priority_level": "Priority Level",
+    "recommendations": "Recommendations",
+    "next_session_date": "Next Session Date",
+    "access_code": "Access Code",
+    "expires_at": "Expires At",
+}
+
+
+def column_label(column: str) -> str:
+    """The display label for an export column, never the raw database key."""
+    return COLUMN_LABELS.get(column) or column.replace("_", " ").title()
+
 
 @dataclass(frozen=True)
 class ReportTemplate:
@@ -55,10 +108,12 @@ _TITLES: dict[tuple[str, str | None], str] = {
     (ExportType.ADVISORY, "faculty"): "Advisory Class Summary",
     (ExportType.GUIDANCE_REPORT, None): "Student Guidance Report",
     (ExportType.GUIDANCE_RECORDS, "admin"): "Counseling Records Report",
-    # The bulk-onboarding handout is rendered through the same shell, but it is
-    # not a controlled `ExportType`; it passes its own columns and rows.
-    "student_codes": "Student Activation Codes",
 }
+
+#: Titles for export kinds that are not a controlled `ExportType`, keyed by the
+#: raw kind string the caller passes. The bulk-onboarding handout is the only
+#: one: it renders through this same shell with its own columns and rows.
+_TYPE_TITLES = {"student_codes": "Student Activation Codes"}
 
 _FALLBACK_TITLES = {
     ExportType.GRADES: "Grade Report",
@@ -95,6 +150,7 @@ def template_for(export_type: str, role: str | None = None) -> ReportTemplate:
     title = (
         _TITLES.get((export_type, role))
         or _TITLES.get((export_type, None))
+        or _TYPE_TITLES.get(export_type)
         # A kind with no registered title still renders with a readable one
         # rather than raising: a missing title is a cosmetic gap, not a 500.
         or _FALLBACK_TITLES.get(export_type)

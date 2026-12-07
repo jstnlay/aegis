@@ -933,7 +933,28 @@ class BulkStudentCodeDownloadView(APIView):
             ExportFormat.XLSX: render_xlsx,
             ExportFormat.PDF: render_pdf,
         }[file_format]
-        payload = render("student_codes", rows, columns=CODE_EXPORT_COLUMNS)
+        if file_format == ExportFormat.CSV:
+            # The CSV stays the raw re-importable handout.
+            payload = render("student_codes", rows, columns=CODE_EXPORT_COLUMNS)
+        else:
+            # The two human-facing formats carry the school letterhead and a
+            # prepared-by line like every other report, so the printed slip
+            # handout is not a bare grid.
+            from apps.data_import.report_templates import report_context
+
+            payload = render(
+                "student_codes",
+                rows,
+                columns=CODE_EXPORT_COLUMNS,
+                context=report_context(
+                    role=request.user.role,
+                    scope=f"{len(rows)} student(s) awaiting onboarding",
+                    prepared_by=(
+                        request.user.get_full_name().strip()
+                        or request.user.email
+                    ),
+                ),
+            )
 
         content_type = (
             "text/csv; charset=utf-8"

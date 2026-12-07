@@ -33,7 +33,6 @@ import { AttendanceTrendExplorer } from "@/components/charts/AttendanceTrendExpl
 import { Label } from "@/components/ui/label"
 import {
   useForecast,
-  useGradingPeriodOrder,
   useRiskDistribution,
   useSchoolWideMetrics,
   useSectionPerformance,
@@ -100,6 +99,19 @@ const MODES: readonly { id: AnalysisMode; label: string; hint: string }[] = [
 
 const FORECAST_RANGES = [1, 3, 6, 12] as const
 
+/**
+ * The month window for academic and section charts.
+ *
+ * `0` means every recorded period, so the first paint shows Term 1 to Term 3
+ * and earlier school years instead of only the active term. 6 and 12 are the
+ * shorter comparisons the panel asked for.
+ */
+const ACADEMIC_RANGES = [
+  { value: 0, label: "All recorded periods" },
+  { value: 6, label: "Last 6 months" },
+  { value: 12, label: "Last 12 months" },
+] as const
+
 /** The metric each category tab projects. */
 const METRIC_BY_TAB: Record<CategoryTab, ForecastMetric> = {
   academics: "grade_average",
@@ -119,20 +131,27 @@ export function AdminAnalyticsPage() {
   const [tab, setTab] = useState<CategoryTab>("academics")
   const [sectionId, setSectionId] = useState("")
   const [months, setMonths] = useState<number>(6)
+  const [academicMonths, setAcademicMonths] = useState<number>(0)
 
   const schoolWideQuery = useSchoolWideMetrics()
-  const periodOrder = useGradingPeriodOrder()
   const { list: sectionsQuery } = useSections()
-  const sectionQuery = useSectionPerformance(sectionId || null)
+  const sectionQuery = useSectionPerformance(
+    sectionId || null,
+    academicMonths || null
+  )
   const riskQuery = useRiskDistribution()
   const metric = METRIC_BY_TAB[tab]
   const forecastQuery = useForecast(metric, months)
 
+  const rangeLabel =
+    ACADEMIC_RANGES.find((range) => range.value === academicMonths)?.label ??
+    "All recorded periods"
+
   const academicsContent = (
     <div className="space-y-6">
-      <GradeLevelPerformanceChart />
-      <AcademicTrendChart />
-      <SubjectTrendChart periodOrder={periodOrder} />
+      <GradeLevelPerformanceChart months={academicMonths || null} />
+      <AcademicTrendChart months={academicMonths || null} />
+      <SubjectTrendChart months={academicMonths || null} />
     </div>
   )
 
@@ -175,17 +194,42 @@ export function AdminAnalyticsPage() {
   )
 
   const descriptiveContent = (
-    <Tabs
-      label="Analytics categories"
-      value={tab}
-      onValueChange={setTab}
-      items={[
-        { id: "academics", label: "Academics", content: academicsContent },
-        { id: "attendance", label: "Attendance", content: attendanceContent },
-        { id: "risk", label: "Risk & well-being", content: riskContent },
-        { id: "sections", label: "Sections", content: sectionsContent },
-      ]}
-    />
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex min-w-48 flex-col gap-2">
+          <Label htmlFor="admin-academic-range">Academic chart range</Label>
+          <select
+            id="admin-academic-range"
+            value={academicMonths}
+            onChange={(event) => setAcademicMonths(Number(event.target.value))}
+            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+          >
+            {ACADEMIC_RANGES.map((range) => (
+              <option key={range.value} value={range.value}>
+                {range.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <p className="max-w-prose text-xs text-muted-foreground">
+          Applies to the academic, subject and section charts. Showing{" "}
+          {rangeLabel.toLowerCase()}; attendance and risk are covered by their
+          own views.
+        </p>
+      </div>
+
+      <Tabs
+        label="Analytics categories"
+        value={tab}
+        onValueChange={setTab}
+        items={[
+          { id: "academics", label: "Academics", content: academicsContent },
+          { id: "attendance", label: "Attendance", content: attendanceContent },
+          { id: "risk", label: "Risk & well-being", content: riskContent },
+          { id: "sections", label: "Sections", content: sectionsContent },
+        ]}
+      />
+    </div>
   )
 
   const predictiveContent = (

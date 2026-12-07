@@ -438,7 +438,8 @@ class Cycle3ReportRetest(_Cycle3Base, _ExportMixin):
         Grade.objects.all().update(status="finalized", score=80)
         result = services.subject_trends(str(self.ay.id))
         self.assertIn("MG7A", result["subject_trends"])
-        self.assertEqual(result["subject_trends"]["MG7A"]["Term 1"], 80.0)
+        period_id = result["periods"][0]["period_id"]
+        self.assertEqual(result["subject_trends"]["MG7A"][period_id], 80.0)
 
 
 class Cycle3ImportTemplateWhitelistRetest(_Cycle3Base, _ExportMixin):

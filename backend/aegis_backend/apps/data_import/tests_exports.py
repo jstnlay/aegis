@@ -44,6 +44,7 @@ from apps.data_import.constants import (
 
 from apps.data_import.exports import (
     build_content_disposition,
+    render_pdf,
     safe_export_filename,
     sanitize_export_cell,
 )
@@ -565,18 +566,30 @@ class ExportFormatTest(ExportApiBase):
         self.assertEqual(
             header,
             [
-                "student_id", "student_name", "grade_level", "section",
-                "subject_code", "subject_name", "grading_period", "score",
-                "letter_grade", "remarks", "status", "encoded_by",
+                "Student ID", "Student Name", "Grade Level", "Section",
+                "Subject Code", "Subject", "Grading Period", "Score",
+                "Letter Grade", "Remarks", "Status", "Encoded By",
             ],
         )
         self.assertEqual(ws.freeze_panes, "A8")
+        self.assertFalse(ws.sheet_view.showGridLines)
         summary = " ".join(
             str(ws.cell(row=row, column=1).value or "")
             for row in range(8, ws.max_row + 1)
         )
         self.assertIn("Records: 1", summary)
         self.assertIn("Average score: 90.00", summary)
+
+    def test_xlsx_headers_are_display_labels_not_database_keys(self):
+        resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="xlsx")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        from openpyxl import load_workbook
+
+        wb = load_workbook(io.BytesIO(resp.content), data_only=True)
+        header = [c.value for c in wb.active[7]]
+        self.assertIn("Student Name", header)
+        self.assertNotIn("student_name", header)
+        self.assertNotIn("letter_g...", header)
 
     def test_pdf_is_a_real_pdf(self):
         resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="pdf")
@@ -599,6 +612,37 @@ class ExportFormatTest(ExportApiBase):
             "Page 1 of 1",
         ):
             self.assertIn(needle, body)
+
+    def test_pdf_totals_strip_is_drawn_after_every_row(self):
+        # A multi-page report must place the totals strip below the last data
+        # row. A full final page once drew the strip at the reserved-band floor
+        # and then kept printing rows underneath it; the content stream shows
+        # the order, so the summary must come after the final row's text.
+        rows = [
+            {
+                "student_id": f"S-{index}",
+                "student_name": f"Rowmark {index:03d}",
+                "grade_level": "Grade 8",
+                "section": "Bonifacio",
+                "subject_code": "MATH-8",
+                "subject_name": "Mathematics",
+                "grading_period": "Term 1",
+                "score": 80 + index % 20,
+                "letter_grade": "A",
+                "remarks": "Very Satisfactory",
+                "status": "finalized",
+                "encoded_by": "Robin Vega",
+            }
+            for index in range(120)
+        ]
+        payload = render_pdf(ExportType.GRADES, rows)
+        body = payload.decode("latin-1", "replace")
+        self.assertGreater(body.count("/Type /Page "), 1)
+        self.assertLess(
+            body.index("Rowmark 119"),
+            body.index("Records: 120"),
+            "the totals strip must be drawn after the last data row",
+        )
 
     def test_stable_expected_headers_grades(self):
         resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="csv")

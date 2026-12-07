@@ -349,6 +349,30 @@ export function useUpdateFacultyAssessmentQuestion() {
 }
 
 /**
+ * `DELETE /assessments/assessments/{id}/`
+ *
+ * `AssessmentViewSet.perform_destroy` allows the creator to remove an
+ * unpublished assessment and refuses a published one with
+ * "Published assessments cannot be deleted." The UI only offers this on a
+ * draft, so the server rule matches what the button says.
+ */
+export function useDeleteFacultyAssessment() {
+  const queryClient = useQueryClient()
+  return useMutation<unknown, Error, { id: string }>({
+    mutationFn: async ({ id }) => {
+      const { data } = await apiClient.delete(
+        `/assessments/assessments/${id}/`
+      )
+      return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.assessments })
+      void queryClient.invalidateQueries({ queryKey: keys.assessmentResults })
+    },
+  })
+}
+
+/**
  * `POST /assessments/assessments/{id}/deploy/`
  *
  * The server returns 400 "Assessment is already published." for a live

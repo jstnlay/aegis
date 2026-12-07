@@ -36,6 +36,7 @@ vi.mock("@/lib/api", () => ({
 const mockedFetchAllPages = vi.mocked(fetchAllPages)
 const mockedGet = vi.mocked(apiClient.get)
 const mockedPost = vi.mocked(apiClient.post)
+const mockedDelete = vi.mocked(apiClient.delete)
 
 const guidanceDirectory = [
   {
@@ -260,6 +261,34 @@ describe("AssessmentsPage", () => {
     expect(within(draftCard).getByText("Draft")).toHaveAttribute(
       "data-published",
       "false"
+    )
+  })
+
+  it("offers delete on a draft, never on a published assessment", async () => {
+    renderPage()
+    await screen.findByText("Behavior Review")
+
+    expect(
+      screen.getByRole("button", { name: "Delete Behavior Review" })
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole("button", { name: "Delete Wellness Check-In" })
+    ).toBeNull()
+  })
+
+  it("deletes a draft only after the confirmation", async () => {
+    renderPage()
+    await screen.findByText("Behavior Review")
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Delete Behavior Review" })
+    )
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }))
+
+    await waitFor(() =>
+      expect(mockedDelete).toHaveBeenCalledWith(
+        "/assessments/assessments/a-2/"
+      )
     )
   })
 

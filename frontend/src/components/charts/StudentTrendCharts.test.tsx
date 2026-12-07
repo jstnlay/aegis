@@ -106,6 +106,41 @@ describe("StudentAcademicTrendChart", () => {
     )
   })
 
+  it("names the school year when two years share a period name", () => {
+    vi.mocked(useStudentAcademicTrend).mockReturnValue({
+      data: {
+        has_data: true,
+        periods: [
+          {
+            ...REAL_PERIOD,
+            period: "1st Quarter",
+            end_date: "2025-08-01",
+            academic_year: "2025-2026",
+          },
+          {
+            ...REAL_PERIOD,
+            period_id: "gp-9",
+            period: "1st Quarter",
+            end_date: "2026-08-01",
+            academic_year: "2026-2027",
+            average: 91,
+          },
+        ],
+      },
+      isLoading: false,
+      isError: false,
+    } as ReturnType<typeof useStudentAcademicTrend>)
+
+    renderChart(<StudentAcademicTrendChart studentId="sp-1" />)
+
+    const label =
+      screen.getByRole("img", { name: /line chart/i }).getAttribute(
+        "aria-label"
+      ) ?? ""
+    expect(label).toContain("1st Quarter · 2025-2026")
+    expect(label).toContain("1st Quarter · 2026-2027")
+  })
+
   it("reports a failed request instead of pretending there is nothing to plot", () => {
     vi.mocked(useStudentAcademicTrend).mockReturnValue({
       data: undefined,

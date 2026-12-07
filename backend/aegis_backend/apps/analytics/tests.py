@@ -657,6 +657,24 @@ class SchoolWideTrendServiceTest(AnalyticsTrendTestBase):
         )
         self.assertEqual(scoped["periods"][0]["average"], 50.0)
 
+    def test_a_month_window_keeps_only_grading_periods_that_ended_inside_it(self):
+        """`months` is a calendar window, not a row limit or the active term."""
+        from unittest.mock import patch
+
+        from apps.analytics import services
+
+        self.add_grade(self.gp_second, Decimal("92"))
+
+        with patch(
+            "apps.analytics.services.months_ago", return_value=date(2024, 9, 1)
+        ):
+            result = services.school_wide_period_trend(months=6)
+
+        # 1st Quarter ended 2024-08-20 (outside), 2nd on 2024-10-20 (inside).
+        self.assertEqual(
+            [entry["period"] for entry in result["periods"]], ["2nd Quarter"]
+        )
+
     def test_attendance_trend_counts_across_students(self):
         from apps.analytics import services
 
@@ -682,6 +700,69 @@ class SchoolWideTrendServiceTest(AnalyticsTrendTestBase):
         self.add_attendance(date(2024, 7, 1), "present")
         payload = repr(services.school_wide_attendance_trend())
         self.assertNotIn(self.student_profile.student_id, payload)
+
+
+class SubjectTrendServiceTest(AnalyticsTrendTestBase):
+    """`subject_trends` must keep two school years' same-named periods apart."""
+
+    def test_same_period_name_across_years_is_two_points_not_one_average(self):
+        from apps.analytics import services
+
+        current_term = AcademicTerm.objects.create(
+            name="Term 1", academic_year="2024-2025", is_active=True
+        )
+        self.gp.academic_term = current_term
+        self.gp.save()
+
+        old_year = AcademicYear.objects.create(
+            name="2023-2024",
+            start_date=date(2023, 6, 1),
+            end_date=date(2024, 3, 1),
+            is_current=False,
+        )
+        old_term = AcademicTerm.objects.create(
+            name="Term 1", academic_year="2023-2024"
+        )
+        old_period = GradingPeriod.objects.create(
+            academic_year=old_year,
+            academic_term=old_term,
+            name="1st Quarter",
+            order=1,
+            start_date=date(2023, 6, 1),
+            end_date=date(2023, 8, 1),
+        )
+        old_section = Section.objects.create(
+            name="Legacy", grade_level=self.grade_level, academic_year=old_year
+        )
+        old_assignment = SubjectAssignment.objects.create(
+            subject=self.subject,
+            section=old_section,
+            academic_year=old_year,
+            faculty=self.faculty_profile,
+        )
+        legacy_student = self.make_student(
+            "LEGACY01", section=old_section, academic_year=old_year
+        )
+        Grade.objects.create(
+            student=legacy_student,
+            subject_assignment=old_assignment,
+            grading_period=old_period,
+            score=Decimal("50"),
+            status="finalized",
+            encoded_by=self.faculty_profile,
+        )
+
+        result = services.subject_trends()
+
+        self.assertEqual(
+            [entry["period"] for entry in result["periods"]],
+            ["1st Quarter", "1st Quarter"],
+        )
+        period_ids = [entry["period_id"] for entry in result["periods"]]
+        self.assertEqual(len(set(period_ids)), 2)
+        # 88 in 2024-2025 and 50 in 2023-2024 must not be merged into 69.
+        self.assertEqual(result["subject_trends"]["MATH-7"][period_ids[0]], 50.0)
+        self.assertEqual(result["subject_trends"]["MATH-7"][period_ids[1]], 88.0)
 
 
 class StudentTrendEndpointAuthTest(AnalyticsTrendTestBase):

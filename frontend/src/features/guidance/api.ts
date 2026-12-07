@@ -1496,6 +1496,29 @@ export function useCreateAssessment() {
 }
 
 /**
+ * `DELETE /assessments/assessments/{id}/`
+ *
+ * Guidance may delete a wellness/behavioral assessment it created while it is
+ * still a draft; `perform_destroy` refuses a published assessment. The UI only
+ * offers this on a draft.
+ */
+export function useDeleteAssessment() {
+  const queryClient = useQueryClient()
+  return useMutation<unknown, Error, { id: string }>({
+    mutationFn: async ({ id }) => {
+      const { data } = await apiClient.delete(
+        `/assessments/assessments/${id}/`
+      )
+      return data
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: keys.assessments })
+      void queryClient.invalidateQueries({ queryKey: keys.assessmentResults })
+    },
+  })
+}
+
+/**
  * `POST /assessments/assessments/{id}/deploy/`
  *
  * The real deploy action. It 400s with "Assessment is already published." if

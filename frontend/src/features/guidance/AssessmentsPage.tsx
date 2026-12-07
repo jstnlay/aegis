@@ -4,6 +4,7 @@ import { useMemo, useState, type FormEvent } from "react"
 import { Badge } from "@/components/ui/badge"
 import { StudentTargetPicker } from "@/components/assessments/StudentTargetPicker"
 import { Button } from "@/components/ui/button"
+import { ConfirmDialog } from "@/components/ui/confirm-dialog"
 import {
   Card,
   CardContent,
@@ -50,6 +51,7 @@ import {
   useAssessmentQuestions,
   useCreateAssessment,
   useCreateAssessmentQuestion,
+  useDeleteAssessment,
   useDeployAssessment,
   useGenerateQuestionDrafts,
   useGuidanceAssessments,
@@ -1173,10 +1175,14 @@ export function AssessmentsPage() {
   const resultsQuery = useGuidanceAssessmentResults()
   const studentsQuery = useGuidanceStudents()
   const deploy = useDeployAssessment()
+  const remove = useDeleteAssessment()
 
   const [status, setStatus] = useState<StatusFilter>("all")
   const [assessmentType, setAssessmentType] = useState<TypeFilter>("all")
   const [search, setSearch] = useState("")
+  const [deleteTarget, setDeleteTarget] = useState<GuidanceAssessment | null>(
+    null
+  )
 
   const assessments = useMemo(
     () => assessmentsQuery.data ?? [],
@@ -1275,6 +1281,9 @@ export function AssessmentsPage() {
 
           {deploy.isError ? (
             <ErrorNote message={normalizeApiError(deploy.error).message} />
+          ) : null}
+          {remove.isError ? (
+            <ErrorNote message={normalizeApiError(remove.error).message} />
           ) : null}
 
           {assessmentsQuery.isLoading ? (
@@ -1406,6 +1415,18 @@ export function AssessmentsPage() {
                         Deployed. The server blocks a second deploy.
                       </span>
                     )}
+                    {!assessment.is_published ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="text-destructive hover:text-destructive"
+                        aria-label={`Delete ${assessment.title}`}
+                        onClick={() => setDeleteTarget(assessment)}
+                      >
+                        Delete
+                      </Button>
+                    ) : null}
                   </div>
 
                   <AssessmentDetails
@@ -1424,6 +1445,27 @@ export function AssessmentsPage() {
           )}
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !remove.isPending) setDeleteTarget(null)
+        }}
+        title="Delete this draft?"
+        description={
+          deleteTarget
+            ? `"${deleteTarget.title}" and its questions will be removed. This cannot be undone.`
+            : ""
+        }
+        pending={remove.isPending}
+        onConfirm={() => {
+          if (!deleteTarget) return
+          remove.mutate(
+            { id: deleteTarget.id },
+            { onSuccess: () => setDeleteTarget(null) }
+          )
+        }}
+      />
 
       <p className="text-xs text-muted-foreground">
         The server scopes this list to assessments you created, and only

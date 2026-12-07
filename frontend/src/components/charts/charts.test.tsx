@@ -514,69 +514,61 @@ describe("AcademicTrendChart", () => {
 })
 
 describe("SubjectTrendChart", () => {
-  const periodOrder = [
-    { id: "p1", name: "First Term", order: 1 },
-    { id: "p2", name: "Second Term", order: 2 },
-    { id: "p3", name: "Third Term", order: 3 },
+  const periods = [
+    { period_id: "p1", period: "First Term", order: 1 },
+    { period_id: "p2", period: "Second Term", order: 2 },
+    { period_id: "p3", period: "Third Term", order: 3 },
   ]
 
-  it("orders periods by academic order, not alphabetically", async () => {
+  it("draws the periods in the order the endpoint returned", async () => {
     mockedGet.mockResolvedValue({
       data: {
         status: "ok",
         data: {
+          periods,
           subject_trends: {
-            MATH: {
-              "First Term": 80,
-              "Second Term": 85,
-              "Third Term": 90,
-            },
+            MATH: { p1: 80, p2: 85, p3: 90 },
           },
         },
       },
     } as never)
 
-    renderChart(<SubjectTrendChart periodOrder={periodOrder} />)
+    renderChart(<SubjectTrendChart />)
 
-    await screen.findByRole("img")
-    // Alphabetical order would be First, Second, Third too — so the assertion
-    // that matters is that a non-alphabetical ordering is respected below.
-    expect(true).toBe(true)
+    const label =
+      (await screen.findByRole("img")).getAttribute("aria-label") ?? ""
+    expect(label.indexOf("First Term")).toBeLessThan(
+      label.indexOf("Second Term")
+    )
+    expect(label.indexOf("Second Term")).toBeLessThan(
+      label.indexOf("Third Term")
+    )
   })
 
-  it("puts the periods in academic order when that differs from alphabetical", async () => {
+  it("puts the periods in the order the server supplied", async () => {
     mockedGet.mockResolvedValue({
       data: {
         status: "ok",
         data: {
+          // The server orders by the grading period's dates and order, not by
+          // name; the chart must not re-sort those labels alphabetically.
+          periods: [
+            { period_id: "p2", period: "Second Semester", order: 2 },
+            { period_id: "p1", period: "First Semester", order: 1 },
+          ],
           subject_trends: {
-            MATH: {
-              "Second Semester": 80,
-              "First Semester": 85,
-            },
+            MATH: { p1: 85, p2: 80 },
           },
         },
       },
     } as never)
 
-    renderChart(
-      <SubjectTrendChart
-        periodOrder={[
-          { id: "p1", name: "First Semester", order: 1 },
-          { id: "p2", name: "Second Semester", order: 2 },
-        ]}
-      />
-    )
+    renderChart(<SubjectTrendChart />)
 
-    await screen.findByRole("img")
-    // With alphabetical ordering the axis would read Second, First. The
-    // accessible label is emitted in axis order, so it pins the sequence.
-    const axes = screen
-      .getAllByRole("img")
-      .map((node) => node.getAttribute("aria-label") ?? "")
-      .join(" ")
-    expect(axes.indexOf("First Semester")).toBeLessThan(
-      axes.indexOf("Second Semester")
+    const label =
+      (await screen.findByRole("img")).getAttribute("aria-label") ?? ""
+    expect(label.indexOf("Second Semester")).toBeLessThan(
+      label.indexOf("First Semester")
     )
   })
 
@@ -585,15 +577,16 @@ describe("SubjectTrendChart", () => {
       data: {
         status: "ok",
         data: {
+          periods: periods.slice(0, 2),
           subject_trends: {
-            MATH: { "First Term": 80, "Second Term": 85 },
-            SCI: { "First Term": 90, "Second Term": 88 },
+            MATH: { p1: 80, p2: 85 },
+            SCI: { p1: 90, p2: 88 },
           },
         },
       },
     } as never)
 
-    renderChart(<SubjectTrendChart periodOrder={periodOrder.slice(0, 2)} />)
+    renderChart(<SubjectTrendChart />)
 
     const label =
       (await screen.findByRole("img")).getAttribute("aria-label") ?? ""
@@ -603,12 +596,49 @@ describe("SubjectTrendChart", () => {
     expect(label).toContain("90.00%")
   })
 
-  it("shows the empty state when no subject has any grade", async () => {
+  it("distinguishes the same period name in two school years", async () => {
     mockedGet.mockResolvedValue({
-      data: { status: "ok", data: { subject_trends: {} } },
+      data: {
+        status: "ok",
+        data: {
+          periods: [
+            {
+              period_id: "old",
+              period: "1st Quarter",
+              order: 1,
+              academic_year: "2025-2026",
+            },
+            {
+              period_id: "new",
+              period: "1st Quarter",
+              order: 1,
+              academic_year: "2026-2027",
+            },
+          ],
+          subject_trends: {
+            MATH: { old: 70, new: 80 },
+          },
+        },
+      },
     } as never)
 
-    renderChart(<SubjectTrendChart periodOrder={periodOrder} />)
+    renderChart(<SubjectTrendChart />)
+
+    const label =
+      (await screen.findByRole("img")).getAttribute("aria-label") ?? ""
+    expect(label).toContain("1st Quarter · 2025-2026")
+    expect(label).toContain("1st Quarter · 2026-2027")
+  })
+
+  it("shows the empty state when no subject has any grade", async () => {
+    mockedGet.mockResolvedValue({
+      data: {
+        status: "ok",
+        data: { periods: [], subject_trends: {} },
+      },
+    } as never)
+
+    renderChart(<SubjectTrendChart />)
 
     expect(
       await screen.findByText(/No finalized grades are recorded across/i)
@@ -618,7 +648,7 @@ describe("SubjectTrendChart", () => {
   it("reports a failure as a failure", async () => {
     mockedGet.mockRejectedValue(apiFailure("Trends are unavailable."))
 
-    renderChart(<SubjectTrendChart periodOrder={periodOrder} />)
+    renderChart(<SubjectTrendChart />)
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       /Trends are unavailable/i

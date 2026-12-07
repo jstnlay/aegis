@@ -30,11 +30,35 @@ def _scope_term(term_id=None):
 
     Every aggregate that reads Grade, AttendanceRecord or RiskAlert takes
     this, so a caller can pin a dashboard to one term and no query can mix
-    rows from two.
+    rows from two. Omitting it deliberately includes every term, which is what
+    the "all terms" trend in the reports needs: Term 1 to Term 3 plus the
+    previous school year.
     """
     if term_id:
         return {"term_id": term_id}
     return {}
+
+
+def months_ago(months=None, today=None):
+    """The first day of the month ``months`` months before ``today``.
+
+    A calendar-month window, not a 30-day approximation: "last 6 months" on a
+    trend chart must not drift by a few days depending on today's date.
+    """
+    if not months:
+        return None
+    anchor = today or timezone.localdate()
+    month_index = anchor.year * 12 + (anchor.month - 1) - int(months)
+    year, month = divmod(month_index, 12)
+    return date(year, month + 1, 1)
+
+
+def _scope_grade_months(months=None):
+    """Filter finalized grades to grading periods ending inside the window."""
+    cutoff = months_ago(months)
+    if cutoff is None:
+        return {}
+    return {"grading_period__end_date__gte": cutoff}
 
 
 def student_academic_metrics(student_profile, term_id=None) -> dict[str, Any]:
@@ -74,7 +98,9 @@ def student_academic_metrics(student_profile, term_id=None) -> dict[str, Any]:
     }
 
 
-def student_period_trend(student_profile, term_id=None) -> dict[str, Any]:
+def student_period_trend(
+    student_profile, term_id=None, months=None
+) -> dict[str, Any]:
     """
     Real per-grading-period averages for one student.
 
@@ -85,29 +111,30 @@ def student_period_trend(student_profile, term_id=None) -> dict[str, Any]:
 
     Periods are ordered by ``GradingPeriod.order``, the field the academics app
     already orders by, rather than by name: "Second Term" sorts before "First
-    Term" alphabetically.
-
-    A period with no finalized grade is omitted rather than reported with a
-    zero average, which would assert a failing score the database does not
-    contain. A period whose grades are all recorded without a score *is*
-    reported, with ``average: None`` and ``grade_count: 0`` — that is a real gap
-    in the student's record and hiding it would be as misleading as zero-filling.
+    Term" alphabetically. When more than one term is read, each bucket also
+    carries its term and academic year so the same period name in two school
+    years cannot be mistaken for one point.
     """
-    from apps.academics.models import Grade, GradingPeriod
+    from apps.academics.models import Grade
 
     rows = list(
         Grade.objects.filter(
             student=student_profile,
             status="finalized",
             **_scope_term(term_id),
+            **_scope_grade_months(months),
         )
         .values(
             "grading_period__id",
             "grading_period__name",
             "grading_period__order",
+            "grading_period__end_date",
+            "grading_period__academic_term__name",
+            "grading_period__academic_term__academic_year",
+            "grading_period__academic_year__name",
             "score",
         )
-        .order_by("grading_period__order")
+        .order_by("grading_period__end_date", "grading_period__order")
     )
 
     return {
@@ -119,11 +146,15 @@ def student_period_trend(student_profile, term_id=None) -> dict[str, Any]:
 
 def _period_buckets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """
-    Collapse per-grade rows into per-period averages, ordered by `order`.
+    Collapse per-grade rows into per-period averages, ordered by date then order.
 
     A period averages only the grades that carry a score; `grade_count` reports
     how many did, so a caller can tell a low-scoring period from an unscored
     one. `average` is None when nothing was scored.
+
+    The term fields are passed through so an all-terms chart can label
+    "1st Quarter · 2025-2026" and "1st Quarter · 2026-2027" as two points
+    instead of drawing the same name twice.
     """
     buckets: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -133,6 +164,16 @@ def _period_buckets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "period_id": row["grading_period__id"],
                 "period": row["grading_period__name"],
                 "order": row["grading_period__order"],
+                "end_date": (
+                    row["grading_period__end_date"].isoformat()
+                    if row.get("grading_period__end_date")
+                    else None
+                ),
+                "term": row.get("grading_period__academic_term__name"),
+                "academic_year": (
+                    row.get("grading_period__academic_term__academic_year")
+                    or row.get("grading_period__academic_year__name")
+                ),
                 "scores": [],
             },
         )
@@ -144,6 +185,9 @@ def _period_buckets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             "period_id": bucket["period_id"],
             "period": bucket["period"],
             "order": bucket["order"],
+            "end_date": bucket["end_date"],
+            "term": bucket["term"],
+            "academic_year": bucket["academic_year"],
             "average": (
                 round(sum(bucket["scores"]) / len(bucket["scores"]), 2)
                 if bucket["scores"]
@@ -151,7 +195,10 @@ def _period_buckets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             ),
             "grade_count": len(bucket["scores"]),
         }
-        for bucket in sorted(buckets.values(), key=lambda entry: entry["order"])
+        for bucket in sorted(
+            buckets.values(),
+            key=lambda entry: (entry["end_date"] or "", entry["order"]),
+        )
     ]
 
 
@@ -210,7 +257,9 @@ def student_attendance_trend(
     }
 
 
-def school_wide_period_trend(academic_year_id=None, term_id=None) -> dict[str, Any]:
+def school_wide_period_trend(
+    academic_year_id=None, term_id=None, months=None
+) -> dict[str, Any]:
     """
     Per-grading-period averages across every student.
 
@@ -218,10 +267,18 @@ def school_wide_period_trend(academic_year_id=None, term_id=None) -> dict[str, A
     "school-wide academic performance" visual reports the specification asks for.
     Same treatment of empty periods: reported with ``average: None``, never
     zero-filled.
+
+    Omit ``term_id`` to read every term the school has — Term 1 to Term 3 and
+    earlier school years — which is the all-terms trend the panel asked for.
+    ``months`` keeps only grading periods that ended inside that window.
     """
     from apps.academics.models import Grade
 
-    filters = {"status": "finalized", **_scope_term(term_id)}
+    filters = {
+        "status": "finalized",
+        **_scope_term(term_id),
+        **_scope_grade_months(months),
+    }
     if academic_year_id:
         filters["subject_assignment__academic_year_id"] = academic_year_id
 
@@ -231,9 +288,13 @@ def school_wide_period_trend(academic_year_id=None, term_id=None) -> dict[str, A
             "grading_period__id",
             "grading_period__name",
             "grading_period__order",
+            "grading_period__end_date",
+            "grading_period__academic_term__name",
+            "grading_period__academic_term__academic_year",
+            "grading_period__academic_year__name",
             "score",
         )
-        .order_by("grading_period__order")
+        .order_by("grading_period__end_date", "grading_period__order")
     )
 
     return {"periods": _period_buckets(rows)}
@@ -397,11 +458,17 @@ def student_attendance_summary(student_profile, term_id=None) -> dict[str, Any]:
     }
 
 
-def section_performance(section, academic_year_id=None, term_id=None) -> dict[str, Any]:
+def section_performance(
+    section, academic_year_id=None, term_id=None, months=None
+) -> dict[str, Any]:
     """Aggregated performance metrics for a section."""
     from apps.academics.models import Grade
 
-    filters = {"subject_assignment__section": section, **_scope_term(term_id)}
+    filters = {
+        "subject_assignment__section": section,
+        **_scope_term(term_id),
+        **_scope_grade_months(months),
+    }
     if academic_year_id:
         filters["subject_assignment__academic_year_id"] = academic_year_id
 
@@ -431,7 +498,7 @@ def section_performance(section, academic_year_id=None, term_id=None) -> dict[st
     }
 
 
-def grade_level_comparison(term_id=None) -> dict[str, Any]:
+def grade_level_comparison(term_id=None, months=None) -> dict[str, Any]:
     """Compare average performance across grade levels."""
     from apps.academics.models import Grade, GradeLevel
 
@@ -442,6 +509,7 @@ def grade_level_comparison(term_id=None) -> dict[str, Any]:
             score__isnull=False,
             status="finalized",
             **_scope_term(term_id),
+            **_scope_grade_months(months),
         )
         avg = grades.aggregate(avg=Avg("score"))["avg"]
         results.append({
@@ -455,38 +523,81 @@ def grade_level_comparison(term_id=None) -> dict[str, Any]:
     return {"grade_levels": results}
 
 
-def subject_trends(academic_year_id=None, term_id=None) -> dict[str, Any]:
-    """Subject performance trends."""
+def subject_trends(academic_year_id=None, term_id=None, months=None) -> dict[str, Any]:
+    """Subject performance trends, keyed by grading-period id.
+
+    PH11.10 keyed this by period *name*, which collides as soon as two academic
+    years are read: both have a "1st Quarter", and averaging them together was a
+    wrong figure. The response now carries the period metadata alongside the
+    averages, so an all-terms chart can label "1st Quarter · 2025-2026" and
+    "1st Quarter · 2026-2027" as two points.
+    """
     from apps.academics.models import Grade
 
     filters = {
         "score__isnull": False,
         "status": "finalized",
         **_scope_term(term_id),
+        **_scope_grade_months(months),
     }
     if academic_year_id:
         filters["subject_assignment__academic_year_id"] = academic_year_id
 
-    grades = (
+    rows = list(
         Grade.objects.filter(**filters)
-        .select_related("subject_assignment__subject", "grading_period")
+        .values(
+            "subject_assignment__subject__code",
+            "grading_period__id",
+            "grading_period__name",
+            "grading_period__order",
+            "grading_period__end_date",
+            "grading_period__academic_term__name",
+            "grading_period__academic_term__academic_year",
+            "grading_period__academic_year__name",
+            "score",
+        )
+        .order_by("grading_period__end_date", "grading_period__order")
     )
 
-    subject_aggregates = {}
-    for g in grades:
-        subj_code = g.subject_assignment.subject.code
-        period_name = g.grading_period.name
-        subject_aggregates.setdefault(subj_code, {}).setdefault(period_name, []).append(
-            float(g.score)
+    periods: dict[str, dict[str, Any]] = {}
+    scores: dict[str, dict[str, list[float]]] = {}
+    for row in rows:
+        period_id = row["grading_period__id"]
+        periods.setdefault(
+            period_id,
+            {
+                "period_id": period_id,
+                "period": row["grading_period__name"],
+                "order": row["grading_period__order"],
+                "end_date": (
+                    row["grading_period__end_date"].isoformat()
+                    if row.get("grading_period__end_date")
+                    else None
+                ),
+                "term": row.get("grading_period__academic_term__name"),
+                "academic_year": (
+                    row.get("grading_period__academic_term__academic_year")
+                    or row.get("grading_period__academic_year__name")
+                ),
+            },
         )
+        scores.setdefault(row["subject_assignment__subject__code"], {}).setdefault(
+            period_id, []
+        ).append(float(row["score"]))
 
-    result = {}
-    for code, periods in subject_aggregates.items():
-        result[code] = {
-            period: round(sum(scores) / len(scores), 2)
-            for period, scores in periods.items()
-        }
-    return {"subject_trends": result}
+    return {
+        "subject_trends": {
+            code: {
+                period_id: round(sum(values) / len(values), 2)
+                for period_id, values in by_period.items()
+            }
+            for code, by_period in scores.items()
+        },
+        "periods": sorted(
+            periods.values(),
+            key=lambda entry: (entry["end_date"] or "", entry["order"]),
+        ),
+    }
 
 
 def school_wide_aggregates(term_id=None) -> dict[str, Any]:

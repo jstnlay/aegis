@@ -42,6 +42,8 @@ import {
 interface TrendPeriod {
   period: string
   order: number
+  end_date?: string | null
+  academic_year?: string | null
   average: number | null
   grade_count: number
 }
@@ -61,11 +63,25 @@ export function StudentAcademicTrendChart({
   const query = useStudentAcademicTrend(studentId)
   const gradientId = `academic-${useId().replaceAll(":", "")}`
   const periods = (query.data?.periods ?? []) as TrendPeriod[]
+  // The server orders by the period's end date. Ordering by `order` alone
+  // would interleave two school years, whose terms all start at 1.
+  const years = new Set(
+    periods
+      .map((period) => period.academic_year)
+      .filter((year): year is string => Boolean(year))
+  )
+  const includeYear = years.size > 1
 
   const points = [...periods]
-    .sort((a, b) => a.order - b.order)
+    .sort(
+      (a, b) =>
+        (a.end_date ?? "").localeCompare(b.end_date ?? "") || a.order - b.order
+    )
     .map((period) => ({
-      period: period.period,
+      period:
+        includeYear && period.academic_year
+          ? `${period.period} · ${period.academic_year}`
+          : period.period,
       average: toChartValue(period.average),
       gradesCounted: period.grade_count,
     }))
