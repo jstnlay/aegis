@@ -100,14 +100,13 @@ const MODES: readonly { id: AnalysisMode; label: string; hint: string }[] = [
 const FORECAST_RANGES = [1, 3, 6, 12] as const
 
 /**
- * The month window for academic and section charts.
+ * The month window for the trend charts.
  *
- * `0` means every recorded period, so the first paint shows Term 1 to Term 3
- * and earlier school years instead of only the active term. 6 and 12 are the
- * shorter comparisons the panel asked for.
+ * 12 months is the default because it is the shortest window that still holds
+ * Term 1 through Term 3; 6 months is the recent slice. Every chart below reads
+ * all terms, then keeps the months inside this window.
  */
 const ACADEMIC_RANGES = [
-  { value: 0, label: "All recorded periods" },
   { value: 6, label: "Last 6 months" },
   { value: 12, label: "Last 12 months" },
 ] as const
@@ -131,7 +130,7 @@ export function AdminAnalyticsPage() {
   const [tab, setTab] = useState<CategoryTab>("academics")
   const [sectionId, setSectionId] = useState("")
   const [months, setMonths] = useState<number>(6)
-  const [academicMonths, setAcademicMonths] = useState<number>(0)
+  const [academicMonths, setAcademicMonths] = useState<number>(12)
 
   const schoolWideQuery = useSchoolWideMetrics()
   const { list: sectionsQuery } = useSections()
@@ -143,10 +142,6 @@ export function AdminAnalyticsPage() {
   const metric = METRIC_BY_TAB[tab]
   const forecastQuery = useForecast(metric, months)
 
-  const rangeLabel =
-    ACADEMIC_RANGES.find((range) => range.value === academicMonths)?.label ??
-    "All recorded periods"
-
   const academicsContent = (
     <div className="space-y-6">
       <GradeLevelPerformanceChart months={academicMonths || null} />
@@ -155,7 +150,7 @@ export function AdminAnalyticsPage() {
     </div>
   )
 
-  const attendanceContent = <AttendanceTrendExplorer />
+  const attendanceContent = <AttendanceTrendExplorer months={academicMonths} />
 
   const riskContent = (
     <div className="space-y-6">
@@ -197,7 +192,7 @@ export function AdminAnalyticsPage() {
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
         <div className="flex min-w-48 flex-col gap-2">
-          <Label htmlFor="admin-academic-range">Academic chart range</Label>
+          <Label htmlFor="admin-academic-range">Trend range</Label>
           <select
             id="admin-academic-range"
             value={academicMonths}
@@ -212,9 +207,9 @@ export function AdminAnalyticsPage() {
           </select>
         </div>
         <p className="max-w-prose text-xs text-muted-foreground">
-          Applies to the academic, subject and section charts. Showing{" "}
-          {rangeLabel.toLowerCase()}; attendance and risk are covered by their
-          own views.
+          Applies to the academic, subject, section and attendance charts. Every
+          chart reads all terms and keeps the months inside the window, so 12
+          months spans Term 1 to Term 3.
         </p>
       </div>
 

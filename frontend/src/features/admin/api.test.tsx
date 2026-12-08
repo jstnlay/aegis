@@ -18,6 +18,7 @@ import {
   usePublishGrades,
   useReopenGrades,
   useRiskDistribution,
+  useSchoolWideAcademicTrend,
   useSchoolWideMetrics,
 } from "@/features/admin/api"
 
@@ -139,6 +140,27 @@ describe("admin analytics clients", () => {
     expect(result.current.data?.[0]?.grade_level_name).toBe("Grade 7")
     expect(mockedGet).toHaveBeenCalledWith(
       "/analytics/grade-levels/comparison/"
+    )
+  })
+
+  /**
+   * The trend charts must span Term 1 to Term 3. Omitting `term_id` is what
+   * makes the server read every term; re-adding the header term here silently
+   * turns "Last 12 months" back into "this term only".
+   */
+  it("reads the academic trend across every term inside the month window", async () => {
+    mockedGet.mockResolvedValueOnce({
+      data: { status: "ok", data: { periods: [] } },
+    })
+
+    const { result } = renderHook(() => useSchoolWideAcademicTrend(null, 12), {
+      wrapper: createWrapper(),
+    })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(mockedGet).toHaveBeenCalledWith(
+      "/analytics/academic-trend/?months=12"
     )
   })
 

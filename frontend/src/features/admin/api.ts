@@ -782,19 +782,18 @@ export function useRiskDistribution() {
  * array, unlike `school-wide` whose data *is* the object.
  */
 export function useGradeLevelComparison(months?: number | null) {
-  const { termId } = useTermFilter()
+  /*
+   * Deliberately not scoped to the header's term. The analytics page compares
+   * grade levels across every term, and omitting `term_id` is what makes the
+   * server read Term 1 to Term 3 instead of only the active term.
+   */
   return useQuery<GradeLevelComparison[], Error>({
-    queryKey: [
-      "analytics",
-      "grade-level-comparison",
-      termId ?? "",
-      months ?? "all",
-    ],
+    queryKey: ["analytics", "grade-level-comparison", months ?? "all"],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: { grade_levels: GradeLevelComparison[] }
-      }>(analyticsQuery("/analytics/grade-levels/comparison/", termId, months))
+      }>(analyticsQuery("/analytics/grade-levels/comparison/", null, months))
       return data.data.grade_levels
     },
   })
@@ -909,24 +908,27 @@ export function useStudentAttendanceTrend(
   })
 }
 
-/** Per-period averages across the school. Staff or administrator. */
+/**
+ * Per-period averages across the school. Staff or administrator.
+ *
+ * Reads every term on purpose: a 6/12-month trend has to span Term 1 to Term 3
+ * and earlier school years. The month window is the only narrowing the reader
+ * asks for here.
+ */
 export function useSchoolWideAcademicTrend(
   academicYearId?: string | null,
   months?: number | null
 ) {
-  const { termId } = useTermFilter()
   return useQuery<{ periods: AcademicTrendPeriod[] }, Error>({
     queryKey: [
       "analytics",
       "school-wide-academic-trend",
       academicYearId ?? "",
-      termId ?? "",
       months ?? "all",
     ],
     queryFn: async () => {
       const params = new URLSearchParams()
       if (academicYearId) params.set("academic_year", academicYearId)
-      if (termId) params.set("term_id", termId)
       if (months) params.set("months", String(months))
       const query = params.toString()
       const { data } = await apiClient.get<{
@@ -1047,9 +1049,8 @@ export interface SubjectTrendData {
 }
 
 export function useSubjectTrends(months?: number | null) {
-  const { termId } = useTermFilter()
   return useQuery<SubjectTrendData, Error>({
-    queryKey: ["analytics", "subject-trends", termId ?? "", months ?? "all"],
+    queryKey: ["analytics", "subject-trends", months ?? "all"],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
@@ -1057,7 +1058,7 @@ export function useSubjectTrends(months?: number | null) {
           subject_trends: Record<string, Record<string, number>>
           periods: GradingPeriodTrendRef[]
         }
-      }>(analyticsQuery("/analytics/subjects/trends/", termId, months))
+      }>(analyticsQuery("/analytics/subjects/trends/", null, months))
       return {
         trends: data.data.subject_trends,
         periods: data.data.periods ?? [],
@@ -1696,7 +1697,8 @@ export interface AdminParentInvitation {
   full_name: string
   email: string
   relationship: string
-  status: "pending" | "approved" | "accepted" | "rejected" | "expired" | "revoked"
+  status:
+    "pending" | "approved" | "accepted" | "rejected" | "expired" | "revoked"
   student_name: string | null
   student_code: string | null
   nominated_by_name: string | null

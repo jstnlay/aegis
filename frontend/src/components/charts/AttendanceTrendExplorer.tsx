@@ -25,7 +25,6 @@ import {
   useSchoolWideAttendanceByTerm,
   type AttendanceTermSummary,
 } from "@/features/admin/api"
-import { useTermFilter } from "@/features/terms/TermFilter"
 
 const STATUS_SERIES = [
   { key: "present", label: "Present", color: "var(--chart-2)" },
@@ -37,52 +36,130 @@ function percent(value: number | null): string {
   return value === null ? "—" : `${(value * 100).toFixed(1)}%`
 }
 
+interface MonthPoint {
+  month: string
+  label: string
+  present: number
+  late: number
+  absent: number
+  rate: number | null
+}
+
 /**
- * Attendance, term by term, then month by month inside the chosen term.
+ * The first month inside the reader's window, as a "YYYY-MM" key.
  *
- * The panel's request was explicit: the graph must not show one summary per
- * term and stop there. The term buttons are the first level; the bars below are
- * the selected term's months, so a within-term trend is visible instead of a
- * single aggregate.
+ * Mirrors the backend's `months_ago`: a calendar-month window, not a 30-day
+ * approximation. A null window means every recorded month.
+ */
+function cutoffMonth(months?: number | null): string | null {
+  if (!months) return null
+  const now = new Date()
+  const index = now.getFullYear() * 12 + now.getMonth() - months
+  const year = Math.floor(index / 12)
+  const month = (index % 12) + 1
+  return `${year}-${String(month).padStart(2, "0")}`
+}
+
+/**
+ * Merge the monthly rows of the given terms into one ordered series.
  *
- * A term with no records stays selectable and says so. A term with one month
+ * Terms do not overlap on the calendar, so summing the same month across terms
+ * is safe and gives the combined Term 1 to Term 3 trend the panel asked for.
+ */
+function monthPoints(
+  terms: readonly AttendanceTermSummary[],
+  cutoff: string | null
+): MonthPoint[] {
+  const buckets = new Map<
+    string,
+    { label: string; present: number; late: number; absent: number }
+  >()
+
+  for (const term of terms) {
+    for (const month of term.months) {
+      if (cutoff && month.month < cutoff) continue
+      const bucket = buckets.get(month.month) ?? {
+        label: month.label,
+        present: 0,
+        late: 0,
+        absent: 0,
+      }
+      bucket.present += month.present
+      bucket.late += month.late
+      bucket.absent += month.absent
+      buckets.set(month.month, bucket)
+    }
+  }
+
+  return [...buckets.entries()]
+    .sort(([left], [right]) => left.localeCompare(right))
+    .map(([month, bucket]) => {
+      const total = bucket.present + bucket.late + bucket.absent
+      return {
+        month,
+        label: bucket.label,
+        present: bucket.present,
+        late: bucket.late,
+        absent: bucket.absent,
+        rate: total
+          ? Math.round(((bucket.present + bucket.late) / total) * 1000) / 10
+          : null,
+      }
+    })
+}
+
+function summarise(points: readonly MonthPoint[]): {
+  total: number
+  rate: number | null
+} {
+  let present = 0
+  let late = 0
+  let absent = 0
+  for (const point of points) {
+    present += point.present
+    late += point.late
+    absent += point.absent
+  }
+  const total = present + late + absent
+  return { total, rate: total ? (present + late) / total : null }
+}
+
+/**
+ * Attendance, every term together, then month by month inside the chosen term.
+ *
+ * The panel's request was explicit: the graph must not stop at one summary per
+ * term. The "All terms" view is the first level - Term 1 to Term 3 merged into
+ * one monthly trend, narrowed by the page's 6/12-month range - and a term button
+ * drills into that term's months.
+ *
+ * A term with no records stays selectable and says so. A scope with one month
  * draws that month and says a trend needs more data — it never invents a flat
  * line from a single point.
  */
-export function AttendanceTrendExplorer() {
+export function AttendanceTrendExplorer({
+  months,
+}: {
+  months?: number | null
+}) {
   const query = useSchoolWideAttendanceByTerm()
-  const { termId: globalTermId } = useTermFilter()
   const terms = query.data?.terms ?? []
-  const [pickedId, setPickedId] = useState<string | null>(null)
+  const [pickedId, setPickedId] = useState<string>("all")
 
-  // The reader's click wins while that term still exists; otherwise open on
-  // the term the rest of the app is reading, then the latest term with
-  // records. Derived during render, so a refetch never fights the selection.
-  const selected =
-    terms.find((term) => term.term_id === pickedId) ??
-    terms.find((term) => term.term_id === globalTermId) ??
-    [...terms].reverse().find((term) => term.total > 0) ??
-    terms[0] ??
-    null
-  const points = (selected?.months ?? []).map((month) => ({
-    label: month.label,
-    present: month.present,
-    late: month.late,
-    absent: month.absent,
-    rate:
-      month.attendance_rate === null
-        ? null
-        : Math.round(month.attendance_rate * 1000) / 10,
-  }))
+  const selected = terms.find((term) => term.term_id === pickedId) ?? null
+  const cutoff = cutoffMonth(months)
+  const points = monthPoints(selected ? [selected] : terms, cutoff)
+  const summary = summarise(points)
+  const allSummary = summarise(monthPoints(terms, cutoff))
   const lowData = points.length === 1
+  const scopeLabel = selected ? selected.term_name : "All terms"
 
   return (
     <ChartCard
       title="Attendance by term and month"
-      description="Choose a term, then read its month-by-month attendance pattern."
+      description="Monthly attendance across every term; choose a term to drill into its months."
       footer={
-        selected
-          ? `${formatCountValue(selected.total)} records in ${selected.term_name} · Attendance rate ${percent(selected.attendance_rate)}`
+        points.length > 0
+          ? `${formatCountValue(summary.total)} records in ${scopeLabel} · Attendance rate ${percent(summary.rate)}`
           : undefined
       }
     >
@@ -99,7 +176,25 @@ export function AttendanceTrendExplorer() {
             role="group"
             aria-label="Academic term"
           >
+            <button
+              type="button"
+              aria-pressed={selected === null}
+              onClick={() => setPickedId("all")}
+              className={[
+                "rounded-md border px-3 py-2 text-left text-sm transition-colors",
+                selected === null
+                  ? "border-primary bg-primary/10 text-foreground"
+                  : "border-border text-muted-foreground hover:bg-muted/60",
+              ].join(" ")}
+            >
+              <span className="block font-medium">All terms</span>
+              <span className="block text-xs">
+                {formatCountValue(allSummary.total)} records ·{" "}
+                {percent(allSummary.rate)}
+              </span>
+            </button>
             {terms.map((term) => {
+              const termSummary = summarise(monthPoints([term], cutoff))
               const isSelected = term.term_id === selected?.term_id
               return (
                 <button
@@ -118,21 +213,34 @@ export function AttendanceTrendExplorer() {
                     {term.term_name} ({term.academic_year})
                   </span>
                   <span className="block text-xs">
-                    {formatCountValue(term.total)} records ·{" "}
-                    {percent(term.attendance_rate)}
+                    {formatCountValue(termSummary.total)} records ·{" "}
+                    {percent(termSummary.rate)}
                   </span>
                 </button>
               )
             })}
           </div>
 
-          {selected ? (
+          {points.length === 0 ? (
+            <ChartEmptyState
+              message={
+                selected
+                  ? `No attendance is recorded for ${selected.term_name} in the selected range.`
+                  : "No attendance is recorded in the selected range."
+              }
+            />
+          ) : (
             <SelectedTerm
-              term={selected}
+              title={scopeLabel}
               points={points}
               lowData={lowData}
+              singleMonthMessage={
+                selected
+                  ? "Only one month is recorded for this term. Import the remaining months to see a trend."
+                  : "Only one month is recorded in this range. Import the remaining months to see a trend."
+              }
             />
-          ) : null}
+          )}
         </div>
       </ChartState>
     </ChartCard>
@@ -140,41 +248,30 @@ export function AttendanceTrendExplorer() {
 }
 
 function SelectedTerm({
-  term,
+  title,
   points,
   lowData,
+  singleMonthMessage,
 }: {
-  term: AttendanceTermSummary
-  points: {
-    label: string
-    present: number
-    late: number
-    absent: number
-    rate: number | null
-  }[]
+  title: string
+  points: MonthPoint[]
   lowData: boolean
+  singleMonthMessage: string
 }) {
-  if (term.total === 0) {
-    return (
-      <ChartEmptyState message={`No attendance is recorded for ${term.term_name}. Import the term's attendance to see a monthly trend.`} />
-    )
-  }
-
   return (
     <div className="space-y-2">
-      <p className="text-sm font-medium">{term.term_name}</p>
+      <p className="text-sm font-medium">{title}</p>
       {lowData ? (
         <p
           role="status"
           className="rounded-md border border-dashed border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
         >
-          Only one month is recorded for this term. Import the remaining months
-          to see a trend.
+          {singleMonthMessage}
         </p>
       ) : null}
       <ChartFrame
         height={260}
-        label={`Stacked bars of monthly attendance in ${term.term_name}, with the attendance rate line. ${points
+        label={`Stacked bars of monthly attendance in ${title}, with the attendance rate line. ${points
           .map(
             (point) =>
               `${point.label}: ${point.present} present, ${point.late} late, ${point.absent} absent, ${point.rate === null ? "no rate" : `${point.rate}%`}`
@@ -218,7 +315,7 @@ function SelectedTerm({
             <Tooltip
               content={({ active, payload, label }) => {
                 if (!active || !payload?.length) return null
-                const point = payload[0]!.payload as (typeof points)[number]
+                const point = payload[0]!.payload as MonthPoint
                 return (
                   <div className="rounded-md border border-border bg-background p-2 text-sm shadow-sm">
                     <p className="font-medium">{label}</p>
