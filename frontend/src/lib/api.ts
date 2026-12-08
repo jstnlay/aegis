@@ -50,7 +50,13 @@ function authHeader(): Record<string, string> {
 
 export const apiClient = axios.create({
   baseURL: API_BASE_URL,
-  timeout: 30_000,
+  // A free Render instance sleeps after fifteen minutes idle and takes about
+  // a minute to wake. The first request after that window is often a write -
+  // a chat message or a draft generation - and the cold-start retry below
+  // deliberately does not replay writes. 30s cut those requests off mid-wake
+  // and the reader saw "Unable to reach the server." 90s covers the wake plus
+  // the request itself and stays under the edge's 100s proxy limit.
+  timeout: 90_000,
   headers: { "Content-Type": "application/json" },
 })
 
