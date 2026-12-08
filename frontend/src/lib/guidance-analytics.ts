@@ -127,11 +127,11 @@ function parsedDates(alerts: readonly RiskAlert[]): Date[] {
     .filter((date) => !Number.isNaN(date.getTime()))
 }
 
-/** The six month keys ending with the current month, oldest first. */
-function monthWindow(now: Date): string[] {
+/** The requested month keys ending with the current month, oldest first. */
+function monthWindow(now: Date, months: number = MONTH_WINDOW): string[] {
   const keys: string[] = []
   const cursor = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1))
-  for (let i = 0; i < MONTH_WINDOW; i += 1) {
+  for (let i = 0; i < months; i += 1) {
     keys.unshift(
       `${cursor.getUTCFullYear()}-${String(cursor.getUTCMonth() + 1).padStart(2, "0")}`
     )
@@ -145,23 +145,29 @@ function monthKeyOf(date: Date): string {
 }
 
 /**
- * True when at least one alert falls inside the six-month window.
+ * True when at least one alert falls inside the requested month window.
  *
- * This is the guard that decides whether the chart exists at all. False — no
- * parseable dates, or all of them older than the window — and the caller omits
- * the card instead of drawing six empty bars that would read as "zero new
- * cases every month".
+ * This is the guard that decides whether the chart exists at all. False - no
+ * parseable dates, or all of them older than the window - and the caller omits
+ * the card instead of drawing empty bars that would read as "zero new cases
+ * every month".
  */
-export function hasRecentCaseHistory(alerts: readonly RiskAlert[]): boolean {
+export function hasRecentCaseHistory(
+  alerts: readonly RiskAlert[],
+  months: number = MONTH_WINDOW
+): boolean {
   const dates = parsedDates(alerts)
   if (dates.length === 0) return false
 
-  const window = monthWindow(new Date())
+  const window = monthWindow(new Date(), months)
   return dates.some((date) => window.includes(monthKeyOf(date)))
 }
 
-export function newCasesPerMonth(alerts: readonly RiskAlert[]): MonthlyCases[] {
-  const window = monthWindow(new Date())
+export function newCasesPerMonth(
+  alerts: readonly RiskAlert[],
+  months: number = MONTH_WINDOW
+): MonthlyCases[] {
+  const window = monthWindow(new Date(), months)
   const counts = new Map<string, number>(window.map((key) => [key, 0]))
 
   for (const date of parsedDates(alerts)) {

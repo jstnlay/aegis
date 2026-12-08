@@ -159,6 +159,16 @@ describe("StudentAcademicTrendChart", () => {
 })
 
 describe("StudentAttendanceTrendChart", () => {
+  it("passes the selected month window to both queries", () => {
+    vi.clearAllMocks()
+
+    renderChart(<StudentAcademicTrendChart studentId="sp-1" months={12} />)
+    renderChart(<StudentAttendanceTrendChart studentId="sp-1" months={12} />)
+
+    expect(useStudentAcademicTrend).toHaveBeenCalledWith("sp-1", 12)
+    expect(useStudentAttendanceTrend).toHaveBeenCalledWith("sp-1", 12)
+  })
+
   it("refuses to plot when there is no student", () => {
     renderChart(<StudentAttendanceTrendChart studentId={null} />)
 

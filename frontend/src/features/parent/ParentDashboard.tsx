@@ -61,6 +61,7 @@ function ParentDashboard() {
   const [expandedGradesFor, setExpandedGradesFor] = useState<string | null>(
     null
   )
+  const [trendMonths, setTrendMonths] = useState(12)
 
   const linkedStudentsQuery = useLinkedStudents()
   const linkedStudents = useMemo(
@@ -257,6 +258,24 @@ function ParentDashboard() {
             >
               {formatPercent(attendance?.attendance_rate, 1)}
             </MetricCard>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Label
+              htmlFor="parent-trend-range"
+              className="text-xs text-muted-foreground"
+            >
+              Academic and attendance trend range
+            </Label>
+            <select
+              id="parent-trend-range"
+              value={trendMonths}
+              onChange={(event) => setTrendMonths(Number(event.target.value))}
+              className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+            >
+              <option value={6}>Last 6 months</option>
+              <option value={12}>Last 12 months</option>
+            </select>
           </div>
 
           <div className="parent-dashboard-columns">
@@ -459,7 +478,10 @@ function ParentDashboard() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <StudentAcademicTrendChart studentId={selectedChildId} />
+                    <StudentAcademicTrendChart
+                      studentId={selectedChildId}
+                      months={trendMonths}
+                    />
                   </CardContent>
                 </Card>
 
@@ -477,7 +499,10 @@ function ParentDashboard() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent>
-                    <StudentAttendanceTrendChart studentId={selectedChildId} />
+                    <StudentAttendanceTrendChart
+                      studentId={selectedChildId}
+                      months={trendMonths}
+                    />
                   </CardContent>
                 </Card>
               </>

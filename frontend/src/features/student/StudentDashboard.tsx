@@ -94,6 +94,7 @@ export function StudentDashboard() {
     period: "",
     code: "",
   })
+  const [trendMonths, setTrendMonths] = useState(12)
   const selectedSubject =
     subjectSelection.period === selectedPeriod ? subjectSelection.code : ""
   if (!user) return null
@@ -293,6 +294,24 @@ export function StudentDashboard() {
           </CardContent>
         </Card>
 
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Label
+            htmlFor="student-trend-range"
+            className="text-xs text-muted-foreground"
+          >
+            Trend range
+          </Label>
+          <select
+            id="student-trend-range"
+            value={trendMonths}
+            onChange={(event) => setTrendMonths(Number(event.target.value))}
+            className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+          >
+            <option value={6}>Last 6 months</option>
+            <option value={12}>Last 12 months</option>
+          </select>
+        </div>
+
         <section
           className="student-trends-row"
           aria-label="Your progress over time"
@@ -313,6 +332,7 @@ export function StudentDashboard() {
             <CardContent>
               <StudentAcademicTrendChart
                 studentId={profileQuery.data ?? null}
+                months={trendMonths}
               />
             </CardContent>
           </Card>
@@ -333,6 +353,7 @@ export function StudentDashboard() {
             <CardContent>
               <StudentAttendanceTrendChart
                 studentId={profileQuery.data ?? null}
+                months={trendMonths}
               />
             </CardContent>
           </Card>

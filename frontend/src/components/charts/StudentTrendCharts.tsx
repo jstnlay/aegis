@@ -36,6 +36,9 @@ import {
  * (`_StudentScopedAnalyticsView`) already resolves student → own record,
  * parent → linked child, faculty → assigned scope, guidance/admin → any
  * student, so neither chart widens access.
+ *
+ * Both charts read every term and narrow only by the caller's 6/12-month
+ * window, matching the school-wide trend charts.
  */
 
 /** Bare list shape the two charts need; `ResolvedGrade` etc. are not exposed. */
@@ -57,10 +60,12 @@ interface TrendPeriod {
  */
 export function StudentAcademicTrendChart({
   studentId,
+  months,
 }: {
   studentId: string | null
+  months?: number | null
 }) {
-  const query = useStudentAcademicTrend(studentId)
+  const query = useStudentAcademicTrend(studentId, months)
   const gradientId = `academic-${useId().replaceAll(":", "")}`
   const periods = (query.data?.periods ?? []) as TrendPeriod[]
   // The server orders by the period's end date. Ordering by `order` alone
@@ -223,10 +228,12 @@ function formatDayLabel(value: string): string {
  */
 export function StudentAttendanceTrendChart({
   studentId,
+  months,
 }: {
   studentId: string | null
+  months?: number | null
 }) {
-  const query = useStudentAttendanceTrend(studentId)
+  const query = useStudentAttendanceTrend(studentId, months)
   const gradientId = `attendance-${useId().replaceAll(":", "")}`
   const days = query.data?.days ?? []
 

@@ -52,8 +52,8 @@ import {
  *   *derived* from alerts the page already holds. Nothing fetches for them and
  *   nothing is extrapolated: an unparseable `created_at` is skipped rather than
  *   counted as a zero month, and the trend omits itself when the data cannot
- *   support six months. Colour is never the only signal — every figure is also
- *   text.
+ *   support the requested window. Colour is never the only signal - every
+ *   figure is also text.
  * - The follow-up list is a real section now. `next_session_date` was fetched
  *   and thrown away; a counselor's next action is the most useful thing the
  *   page can surface first.
@@ -201,6 +201,7 @@ export function GuidanceDashboard() {
   const [expandedLists, setExpandedLists] = useState<Record<string, boolean>>(
     {}
   )
+  const [trendMonths, setTrendMonths] = useState(12)
   const stats = statsQuery.data
   const alerts = (riskAlertsQuery.data ?? []).slice().sort(byGeneratedAtDesc)
   const consultations = consultationsQuery.data ?? []
@@ -652,9 +653,17 @@ export function GuidanceDashboard() {
               <CardHeader>
                 <div className="flex items-center justify-between gap-2">
                   <CardTitle>Monthly Trend</CardTitle>
-                  <span className="text-xs text-muted-foreground">
-                    Last 6 Months
-                  </span>
+                  <select
+                    aria-label="Monthly trend range"
+                    value={trendMonths}
+                    onChange={(event) =>
+                      setTrendMonths(Number(event.target.value))
+                    }
+                    className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  >
+                    <option value={6}>Last 6 months</option>
+                    <option value={12}>Last 12 months</option>
+                  </select>
                 </div>
               </CardHeader>
               <CardContent>
@@ -666,11 +675,15 @@ export function GuidanceDashboard() {
                   <p className="text-sm text-muted-foreground">
                     The trend is unavailable.
                   </p>
-                ) : hasRecentCaseHistory(alerts) ? (
-                  <NewCasesTrendChart alerts={alerts} height="100%" />
+                ) : hasRecentCaseHistory(alerts, trendMonths) ? (
+                  <NewCasesTrendChart
+                    alerts={alerts}
+                    months={trendMonths}
+                    height="100%"
+                  />
                 ) : (
                   <p className="text-sm text-muted-foreground">
-                    No new cases recorded in the last six months.
+                    No new cases recorded in the last {trendMonths} months.
                   </p>
                 )}
               </CardContent>

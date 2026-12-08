@@ -854,19 +854,43 @@ export interface AttendanceTrend {
   days: AttendanceTrendDay[]
 }
 
-export function useStudentAcademicTrend(studentId: string | null) {
-  const { termId } = useTermFilter()
+/**
+ * The first day of the calendar month `months` back, matching the server's
+ * `months_ago` window. The attendance endpoint takes a date range rather than
+ * a month count, so the cutoff is sent as `date_from`.
+ */
+function monthsAgoDate(months: number): string {
+  const now = new Date()
+  const index = now.getFullYear() * 12 + now.getMonth() - months
+  const year = Math.floor(index / 12)
+  const month = (index % 12) + 1
+  return `${year}-${String(month).padStart(2, "0")}-01`
+}
+
+/**
+ * One student's per-period averages across every term. Staff, the student,
+ * their linked parent, or an authorised counselor.
+ *
+ * `months` keeps only grading periods that ended inside the window. The term
+ * filter is deliberately omitted so the chart spans Term 1 to Term 3, matching
+ * the school-wide trend charts.
+ */
+export function useStudentAcademicTrend(
+  studentId: string | null,
+  months?: number | null
+) {
   return useQuery<AcademicTrend, Error>({
-    queryKey: ["analytics", "student-academic-trend", studentId, termId ?? ""],
+    queryKey: ["analytics", "student-academic-trend", studentId, months ?? "all"],
     enabled: Boolean(studentId),
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: AcademicTrend
       }>(
-        termQuery(
+        analyticsQuery(
           `/analytics/students/${studentId ?? ""}/academic-trend/`,
-          termId
+          null,
+          months
         )
       )
       return data.data
@@ -874,26 +898,28 @@ export function useStudentAcademicTrend(studentId: string | null) {
   })
 }
 
+/**
+ * One student's per-day attendance across every term.
+ *
+ * `months` becomes an inclusive `date_from` bound, which is the date-range form
+ * this endpoint already supports. The term filter is omitted so the chart spans
+ * Term 1 to Term 3.
+ */
 export function useStudentAttendanceTrend(
   studentId: string | null,
-  range?: { from?: string; to?: string }
+  months?: number | null
 ) {
-  const { termId } = useTermFilter()
   return useQuery<AttendanceTrend, Error>({
     queryKey: [
       "analytics",
       "student-attendance-trend",
       studentId,
-      range?.from ?? "",
-      range?.to ?? "",
-      termId ?? "",
+      months ?? "all",
     ],
     enabled: Boolean(studentId),
     queryFn: async () => {
       const params = new URLSearchParams()
-      if (range?.from) params.set("date_from", range.from)
-      if (range?.to) params.set("date_to", range.to)
-      if (termId) params.set("term_id", termId)
+      if (months) params.set("date_from", monthsAgoDate(months))
       const query = params.toString()
       const { data } = await apiClient.get<{
         status: string

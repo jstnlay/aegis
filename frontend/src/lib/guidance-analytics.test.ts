@@ -129,6 +129,21 @@ describe("newCasesPerMonth", () => {
       `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, "0")}`
     )
   })
+
+  it("returns a twelve-month window when asked", () => {
+    const now = new Date()
+    const elevenMonthsAgo = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 11, 15, 12)
+    )
+
+    const months = newCasesPerMonth(
+      [alert({ created_at: elevenMonthsAgo.toISOString() })],
+      12
+    )
+
+    expect(months).toHaveLength(12)
+    expect(months[0]!.count).toBe(1)
+  })
 })
 
 describe("hasRecentCaseHistory", () => {
@@ -156,5 +171,16 @@ describe("hasRecentCaseHistory", () => {
     expect(hasRecentCaseHistory([alert({ created_at: thisMonth() })])).toBe(
       true
     )
+  })
+
+  it("widens to twelve months only when asked", () => {
+    const now = new Date()
+    const eightMonthsAgo = new Date(
+      Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 8, 15, 12)
+    )
+    const alerts = [alert({ created_at: eightMonthsAgo.toISOString() })]
+
+    expect(hasRecentCaseHistory(alerts)).toBe(false)
+    expect(hasRecentCaseHistory(alerts, 12)).toBe(true)
   })
 })

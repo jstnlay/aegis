@@ -32,27 +32,29 @@ import type { RiskAlert } from "@/features/guidance/api"
  */
 export function NewCasesTrendChart({
   alerts,
+  months = 6,
   height = 150,
 }: {
   alerts: readonly RiskAlert[]
+  months?: number
   height?: number | string
 }) {
-  const months = newCasesPerMonth(alerts)
+  const window = newCasesPerMonth(alerts, months)
   const gradientId = useId().replace(/:/g, "")
-  const total = months.reduce((sum, month) => sum + month.count, 0)
+  const total = window.reduce((sum, month) => sum + month.count, 0)
 
-  if (!hasRecentCaseHistory(alerts)) return null
+  if (!hasRecentCaseHistory(alerts, months)) return null
 
   return (
     <ChartFrame
       height={height}
-      label={`Bar chart of new cases per month over the last six months: ${months
+      label={`Bar chart of new cases per month over the last ${months} months: ${window
         .map((month) => `${month.label} ${month.count}`)
         .join(", ")}.`}
     >
       <ResponsiveContainer width="100%" height="100%">
         <BarChart
-          data={months}
+          data={window}
           margin={{ top: 28, right: 12, bottom: 8, left: -12 }}
         >
           <defs>
@@ -83,7 +85,7 @@ export function NewCasesTrendChart({
             cursor={{ fill: "var(--muted)" }}
             content={({ active, payload }) => {
               if (!active || !payload?.length) return null
-              const point = payload[0]!.payload as (typeof months)[number]
+              const point = payload[0]!.payload as (typeof window)[number]
               return (
                 <div className="rounded-md border border-border bg-background p-2 text-sm shadow-sm">
                   <p className="font-medium">{point.label}</p>
@@ -115,7 +117,7 @@ export function NewCasesTrendChart({
       </ResponsiveContainer>
       {/* Spoken once for the whole plot: the bars carry no per-point text. */}
       <p className="sr-only">
-        {total} new case{total === 1 ? "" : "s"} in the last six months.
+        {total} new case{total === 1 ? "" : "s"} in the last {months} months.
       </p>
     </ChartFrame>
   )
