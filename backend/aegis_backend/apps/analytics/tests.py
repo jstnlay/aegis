@@ -765,6 +765,34 @@ class SubjectTrendServiceTest(AnalyticsTrendTestBase):
         self.assertEqual(result["subject_trends"]["MATH-7"][period_ids[1]], 88.0)
 
 
+class SubjectTrendEndpointTest(AnalyticsTrendTestBase):
+    """
+    The subject trend endpoint must serialize, not merely compute.
+
+    Regression: the service keys each average by grading-period id. Those keys
+    were UUID objects, which JSON cannot encode as object keys, so the endpoint
+    answered 500 while the service-level test passed. The chart is the only
+    reader, so nothing caught it until the wire itself was exercised.
+    """
+
+    URL = "/api/v1/analytics/subjects/trends/"
+
+    def test_endpoint_renders_and_keys_period_ids_as_strings(self):
+        self.force_auth(self.admin_user)
+
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        # Rendering is the step that used to raise: `resp.json()` parses the
+        # encoded body, so a UUID key fails here exactly as it failed in
+        # production.
+        body = resp.json()
+        period_ids = {entry["period_id"] for entry in body["data"]["periods"]}
+        self.assertTrue(period_ids)
+        for by_period in body["data"]["subject_trends"].values():
+            self.assertTrue(set(by_period).issubset(period_ids))
+
+
 class StudentTrendEndpointAuthTest(AnalyticsTrendTestBase):
     """
     Authorization for the two new student-scoped trends.

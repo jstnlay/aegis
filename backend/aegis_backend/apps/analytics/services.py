@@ -161,7 +161,7 @@ def _period_buckets(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         bucket = buckets.setdefault(
             row["grading_period__id"],
             {
-                "period_id": row["grading_period__id"],
+                "period_id": str(row["grading_period__id"]),
                 "period": row["grading_period__name"],
                 "order": row["grading_period__order"],
                 "end_date": (
@@ -566,7 +566,7 @@ def subject_trends(academic_year_id=None, term_id=None, months=None) -> dict[str
         periods.setdefault(
             period_id,
             {
-                "period_id": period_id,
+                "period_id": str(period_id),
                 "period": row["grading_period__name"],
                 "order": row["grading_period__order"],
                 "end_date": (
@@ -588,7 +588,7 @@ def subject_trends(academic_year_id=None, term_id=None, months=None) -> dict[str
     return {
         "subject_trends": {
             code: {
-                period_id: round(sum(values) / len(values), 2)
+                str(period_id): round(sum(values) / len(values), 2)
                 for period_id, values in by_period.items()
             }
             for code, by_period in scores.items()
