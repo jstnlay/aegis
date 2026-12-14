@@ -29,13 +29,20 @@ def student_recommendations(student) -> dict[str, Any]:
     interactions = list(
         StudentInteraction.objects.select_related("learning_item")
     )
+    own_interactions = [
+        interaction
+        for interaction in interactions
+        if str(interaction.student_id) == str(student.id)
+    ]
 
     # Only APPROVED + ACTIVE items are recommendable. `LearningItem
     # .is_recommendation_eligible` is that rule; it is applied here rather
     # than inside the recommender because the recommender is also used by
     # offline benchmark code that supplies its own item list.
     learning_items = [
-        item for item in LearningItem.objects.all() if item.is_recommendation_eligible
+        item
+        for item in LearningItem.objects.select_related("subject")
+        if item.is_recommendation_eligible
     ]
 
     features, prediction = _student_signals(student)
@@ -58,6 +65,23 @@ def student_recommendations(student) -> dict[str, Any]:
         result["recommendations"], method=result["method"], needs=needs
     )
     result["needs"] = needs
+
+    # The UI needs a durable saved marker, not only the POST acknowledgement.
+    # These come from the same cohort read, so no extra query is made.
+    result["saved_item_ids"] = sorted(
+        {
+            str(interaction.learning_item_id)
+            for interaction in own_interactions
+            if interaction.interaction_type == "saved"
+        }
+    )
+    result["viewed_item_ids"] = sorted(
+        {
+            str(interaction.learning_item_id)
+            for interaction in own_interactions
+            if interaction.interaction_type == "viewed"
+        }
+    )
     return result
 
 

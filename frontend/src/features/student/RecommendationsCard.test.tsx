@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react"
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -28,13 +34,17 @@ function recommendationPayload() {
           {
             learning_item_id: "li-1",
             title: "Guided study activity",
+            description: "Practice the topics you missed this quarter.",
             item_type: "study_activity",
-            subject_id: null,
-            topic: null,
-            relevance_score: 3,
-            reason: "Matched need: weak_subject_support",
+            subject_id: "sub-1",
+            subject: "Mathematics",
+            topic: "Algebra",
+            relevance_score: 4,
+            reason: "Mathematics average 62.0 below target",
           },
         ],
+        saved_item_ids: [] as string[],
+        viewed_item_ids: [] as string[],
       },
     },
   }
@@ -59,10 +69,21 @@ beforeEach(() => {
 })
 
 describe("RecommendationsCard interaction buttons", () => {
-  it("records a viewed interaction against the learning item", async () => {
+  it("opens the resource and records a viewed interaction", async () => {
     renderCard()
 
-    fireEvent.click(await screen.findByRole("button", { name: /viewed/i }))
+    fireEvent.click(await screen.findByRole("button", { name: /^view$/i }))
+
+    const dialog = await screen.findByRole("dialog")
+    expect(
+      within(dialog).getByText("Guided study activity")
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText("Practice the topics you missed this quarter.")
+    ).toBeInTheDocument()
+    expect(
+      within(dialog).getByText("Mathematics average 62.0 below target")
+    ).toBeInTheDocument()
 
     await waitFor(() =>
       expect(mockedPost).toHaveBeenCalledWith(
@@ -70,18 +91,12 @@ describe("RecommendationsCard interaction buttons", () => {
         { learning_item: "li-1", interaction_type: "viewed" }
       )
     )
-
-    // The QA log read the buttons as "not functioning" because the list looked
-    // unchanged after a click. The acknowledgement states what was recorded.
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      /recorded: viewed/i
-    )
   })
 
-  it("records a saved interaction against the learning item", async () => {
+  it("marks the resource saved and confirms it visibly", async () => {
     renderCard()
 
-    fireEvent.click(await screen.findByRole("button", { name: /saved/i }))
+    fireEvent.click(await screen.findByRole("button", { name: /^save$/i }))
 
     await waitFor(() =>
       expect(mockedPost).toHaveBeenCalledWith(
@@ -89,5 +104,24 @@ describe("RecommendationsCard interaction buttons", () => {
         { learning_item: "li-1", interaction_type: "saved" }
       )
     )
+
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /saved for later/i
+    )
+    expect(
+      await screen.findByRole("button", { name: /^saved$/i })
+    ).toBeDisabled()
+  })
+
+  it("does not record a second viewed signal for an item already opened", async () => {
+    const payload = recommendationPayload()
+    payload.data.data.viewed_item_ids = ["li-1"]
+    mockedGet.mockResolvedValue(payload as never)
+    renderCard()
+
+    fireEvent.click(await screen.findByRole("button", { name: /^view$/i }))
+
+    expect(await screen.findByRole("dialog")).toBeInTheDocument()
+    expect(mockedPost).not.toHaveBeenCalled()
   })
 })

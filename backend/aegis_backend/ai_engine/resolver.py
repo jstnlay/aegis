@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from ai_engine.config import WEAK_SUBJECT_THRESHOLD
+
 
 def extract_academic_needs(
     feature_dict: dict[str, Any],
@@ -34,12 +36,7 @@ def extract_academic_needs(
     """
     needs = []
 
-    # Weak subjects identified from features
-    weak_threshold = 70  # Note: should use config
-    # In practice, need to pass subject-level data — for now, use
-    # feature-level weak_subject_count as the signal. The resolver
-    # receives subject-specific detail through the feature snapshot
-    # or a dedicated academic-need extraction query.
+    weak_threshold = WEAK_SUBJECT_THRESHOLD
 
     # Basic need extraction from features:
     current_avg = feature_dict.get("current_term_grade_average")
@@ -58,6 +55,29 @@ def extract_academic_needs(
             "subject_id": None,
             "topic": None,
             "reason": f"{weak_count} subject(s) below weak-subject threshold",
+        })
+
+    # Subject-level needs from the latest completed grading period. This is
+    # what makes a recommendation reflect imported marks: "Mathematics 62"
+    # resolves to Mathematics resources, not an arbitrary approved item.
+    for subject in feature_dict.get("subject_grades") or []:
+        if not isinstance(subject, dict):
+            continue
+        score = subject.get("score")
+        if score is None or score >= weak_threshold:
+            continue
+        name = subject.get("subject_name") or subject.get("subject_code")
+        needs.append({
+            "need_type": "subject_performance",
+            "subject_id": subject.get("subject_id"),
+            "subject_name": name,
+            "topic": subject.get("topic"),
+            # How far below target, as a fraction of the threshold. The
+            # weakest subject must outrank a subject that only just missed it.
+            "severity": round(
+                (weak_threshold - score) / weak_threshold, 4
+            ),
+            "reason": f"{name or 'Subject'} average {score:.1f} below target",
         })
 
     trend = feature_dict.get("grade_trend")
@@ -132,13 +152,24 @@ def resolve_recommendations(
     eligible_items = LearningItem.objects.filter(
         lifecycle_status="approved",
         is_active=True,
-    )
+    ).select_related("subject")
 
     # 3. Hard filtering: match subject + grade level
     hard_filtered = _hard_filter(eligible_items, grade_level_id)
 
     # 4. Content-based relevance ranking (academic relevance first)
     ranked = _rank_by_relevance(hard_filtered, needs)
+
+    # When a subject-level need exists and at least one item targets it, show
+    # only targeting items. Otherwise a weak-in-Mathematics student would still
+    # receive English and Science resources after the Mathematics ones.
+    has_targeted_need = any(
+        need.get("subject_id") or need.get("topic") or need.get("tags")
+        for need in needs
+    )
+    targeted = [row for row in ranked if row[2]]
+    if has_targeted_need and targeted:
+        ranked = targeted
 
     # 5. Diversity filtering
     diverse = _diversity_filter(ranked, needs, limit)
@@ -170,37 +201,49 @@ def _rank_by_relevance(items, needs):
       - item.subject matches a need's weak subject (highest)
       - item.topic matches a need's topic
       - item.tags match a need's tags
+
+    Returns ``(item, score, targeted)``. ``targeted`` is true when the item
+    matched a specific subject/topic/tag need, not merely the generic
+    "any academic item" signal.
     """
     scored = []
     for item in items:
-        score = 0.0
+        generic_score = 0.0
+        targeted_score = 0.0
+        item_subject_id = str(item.subject_id) if item.subject_id else None
+
         for need in needs:
             need_type = need.get("need_type")
             # Overall academic support need → any academic item matches
-            if need_type in ("overall_academic_support", "weak_subject_support"):
-                score += 1.0
-            if need_type == "declining_trend":
-                score += 1.0
+            if need_type in (
+                "overall_academic_support",
+                "weak_subject_support",
+                "declining_trend",
+            ):
+                generic_score += 1.0
 
-            # Subject-specific matching
-            if need.get("subject_id") and item.subject_id == need["subject_id"]:
-                score += 3.0
+            # Subject-specific matching. Compare string ids: `item.subject_id`
+            # is a UUID while the feature snapshot carries strings.
+            need_subject_id = need.get("subject_id")
+            if need_subject_id and item_subject_id == str(need_subject_id):
+                targeted_score += 4.0 + float(need.get("severity") or 0.0)
 
             # Topic/skill tag match
             if need.get("topic") and item.topic == need["topic"]:
-                score += 2.0
+                targeted_score += 2.0
 
             # Tags match
             need_tags = need.get("tags", [])
             item_tags = item.tags or []
             overlap = set(need_tags) & set(item_tags)
             if overlap:
-                score += 1.5 * len(overlap)
+                targeted_score += 1.5 * len(overlap)
 
-        scored.append((item, score))
+        scored.append((item, generic_score + targeted_score, targeted_score > 0))
 
-    # Sort by relevance score descending
-    scored.sort(key=lambda x: x[1], reverse=True)
+    # Sort by relevance score descending; the item title is a stable tie-break
+    # so two reads of the same records cannot reorder the list.
+    scored.sort(key=lambda row: (-row[1], row[0].title))
     return scored
 
 
@@ -208,35 +251,49 @@ def _diversity_filter(ranked, needs, limit):
     """
     Diversity: avoid recommending many items of the same type/subject.
     """
-    type_seen = set()
-    subject_seen = set()
+    pair_seen = set()
+    subject_counts = {}
     results = []
 
-    for item, score in ranked:
+    for item, score, _targeted in ranked:
         if len(results) >= limit:
             break
 
-        # Diversity: at most 2 items per subject, 2 per item type
-        if item.item_type in type_seen and item.subject_id in subject_seen:
+        subject_id = str(item.subject_id) if item.subject_id else None
+        # At most one item of each type per subject, and two per subject.
+        pair = (item.item_type, subject_id)
+        if pair in pair_seen:
+            continue
+        if subject_id and subject_counts.get(subject_id, 0) >= 2:
             continue
 
-        type_seen.add(item.item_type)
-        if item.subject_id:
-            subject_seen.add(item.subject_id)
+        pair_seen.add(pair)
+        if subject_id:
+            subject_counts[subject_id] = subject_counts.get(subject_id, 0) + 1
 
         results.append({
             "learning_item_id": str(item.id),
             "title": item.title,
+            "description": item.description,
             "item_type": item.item_type,
-            "subject_id": str(item.subject_id) if item.subject_id else None,
+            "subject_id": subject_id,
+            "subject": item.subject.name if item.subject_id else None,
             "topic": item.topic,
             "relevance_score": round(score, 2),
-            "reason": f"Matched need: {_needs_summary(needs)}",
+            "reason": _reason_for_item(item, needs),
             "method": "content_based",
         })
 
     return results
 
 
-def _needs_summary(needs):
-    return "; ".join(n["need_type"] for n in needs[:2])
+def _reason_for_item(item, needs):
+    """The need that actually matched this item, in words a student can use."""
+    item_subject_id = str(item.subject_id) if item.subject_id else None
+    for need in needs:
+        if need.get("subject_id") and str(need["subject_id"]) == item_subject_id:
+            return need.get("reason") or "Matched to your grades and attendance"
+    for need in needs:
+        if need.get("topic") and item.topic == need["topic"]:
+            return need.get("reason") or "Matched to your grades and attendance"
+    return needs[0].get("reason") if needs else "Matched to your grades and attendance"

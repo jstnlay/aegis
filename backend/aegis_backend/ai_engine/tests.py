@@ -383,6 +383,45 @@ class FeatureEngineTest(AIEngineTestBase):
         )
         self.assertGreaterEqual(features["weak_subject_count"], 2)
 
+        # The resolver needs the subject, not only the count, so it can
+        # recommend for the subject that is actually weak.
+        subject_grades = {
+            row["subject_code"]: row for row in features["subject_grades"]
+        }
+        self.assertEqual(subject_grades["MATH-7"]["score"], 65.0)
+        self.assertTrue(subject_grades["MATH-7"]["is_weak"])
+        self.assertFalse(subject_grades["SCI-7"]["is_weak"])
+
+    def test_empty_completed_period_does_not_hide_graded_period(self):
+        """
+        A later completed period with no finalized marks must not blank the
+        features. Term and quarter calendars can coexist in one academic year.
+        """
+        self.add_grades(self.student_profile, [
+            (self.sa_math, self.gp_q1, Decimal("62")),
+            (self.sa_eng, self.gp_q1, Decimal("91")),
+        ])
+        empty_period = GradingPeriod.objects.create(
+            academic_year=self.academic_year,
+            name="3rd Quarter", order=3,
+            start_date=date(2024, 11, 1), end_date=date(2024, 12, 20),
+        )
+
+        from ai_engine.feature_engine import compute_student_features
+        features = compute_student_features(
+            self.student_profile,
+            [self.gp_q1, empty_period],
+            self.academic_year,
+        )
+
+        self.assertEqual(features["computation_status"], "ready")
+        self.assertEqual(features["current_term_grade_average"], 76.5)
+        subject_grades = {
+            row["subject_code"]: row for row in features["subject_grades"]
+        }
+        self.assertEqual(subject_grades["MATH-7"]["score"], 62.0)
+        self.assertTrue(subject_grades["MATH-7"]["is_weak"])
+
     def test_guidance_aggregates_only(self):
         """Guidance counts only, no free text in features."""
         ConsultationRecord.objects.create(
@@ -1162,6 +1201,98 @@ class ResolverTest(AIEngineTestBase):
         # The active item should be in results
         titles = [r["title"] for r in results]
         self.assertIn("Math Practice", titles)
+
+    def test_weak_subject_from_imported_marks_drives_the_item(self):
+        """
+        A weak Mathematics mark must rank Mathematics items and exclude an
+        unrelated subject when a targeting item exists.
+        """
+        from ai_engine.resolver import resolve_recommendations
+
+        LearningItem.objects.create(
+            source_type="internal",
+            item_type="learning_resource",
+            title="English Practice",
+            subject=self.subject_eng,
+            grade_level=self.grade_level,
+            lifecycle_status="approved",
+            is_active=True,
+        )
+        features = {
+            "computation_status": "ready",
+            "current_term_grade_average": 78.0,
+            "grade_trend": 0.0,
+            "weak_subject_count": 1,
+            "lowest_subject_grade": 62.0,
+            "subject_grades": [
+                {
+                    "subject_id": str(self.subject_math.id),
+                    "subject_code": "MATH-7",
+                    "subject_name": "Mathematics",
+                    "score": 62.0,
+                    "is_weak": True,
+                },
+                {
+                    "subject_id": str(self.subject_eng.id),
+                    "subject_code": "ENG-7",
+                    "subject_name": "English",
+                    "score": 88.0,
+                    "is_weak": False,
+                },
+            ],
+        }
+
+        results = resolve_recommendations(
+            self.student_profile, features, {}, limit=5
+        )
+
+        self.assertTrue(results)
+        self.assertTrue(all(row["subject"] == "Mathematics" for row in results))
+        self.assertIn("Mathematics average 62.0 below target", results[0]["reason"])
+
+    def test_weakest_subject_outranks_a_mildly_weak_subject(self):
+        """Two weak subjects are not equal: the lower mark ranks first."""
+        from ai_engine.resolver import resolve_recommendations
+
+        LearningItem.objects.create(
+            source_type="internal",
+            item_type="learning_resource",
+            title="English Practice",
+            subject=self.subject_eng,
+            grade_level=self.grade_level,
+            lifecycle_status="approved",
+            is_active=True,
+        )
+        features = {
+            "computation_status": "ready",
+            "current_term_grade_average": 65.0,
+            "grade_trend": 0.0,
+            "weak_subject_count": 2,
+            "lowest_subject_grade": 62.0,
+            "subject_grades": [
+                {
+                    "subject_id": str(self.subject_math.id),
+                    "subject_code": "MATH-7",
+                    "subject_name": "Mathematics",
+                    "score": 62.0,
+                    "is_weak": True,
+                },
+                {
+                    "subject_id": str(self.subject_eng.id),
+                    "subject_code": "ENG-7",
+                    "subject_name": "English",
+                    "score": 68.0,
+                    "is_weak": True,
+                },
+            ],
+        }
+
+        results = resolve_recommendations(
+            self.student_profile, features, {}, limit=5
+        )
+
+        self.assertEqual(results[0]["subject"], "Mathematics")
+        self.assertIn("English", [row["subject"] for row in results])
 
 # ---------------------------------------------------------------------------
 # D29 Model benchmark tests

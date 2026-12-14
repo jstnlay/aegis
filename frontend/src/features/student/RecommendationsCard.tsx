@@ -1,4 +1,4 @@
-import { BookMarked, Bookmark, Eye, Lightbulb } from "lucide-react"
+import { BookMarked, BookmarkCheck, Eye, Lightbulb, Save } from "lucide-react"
 import { useId, useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
@@ -10,6 +10,15 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { ErrorNote, PendingRegion } from "@/components/feedback/Feedback"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -47,10 +56,31 @@ export function RecommendationsCard({
   const query = useStudentRecommendations(studentId)
   const record = useRecordInteraction()
   const [expanded, setExpanded] = useState(false)
+  const [viewingItem, setViewingItem] = useState<Recommendation | null>(null)
   const listId = useId()
 
   const data = query.data
   const items = data?.recommendations ?? []
+  const savedIds = new Set(data?.saved_item_ids ?? [])
+  const viewedIds = new Set(data?.viewed_item_ids ?? [])
+  if (record.isSuccess && record.variables) {
+    if (record.variables.interactionType === "saved") {
+      savedIds.add(record.variables.learningItemId)
+    }
+    if (record.variables.interactionType === "viewed") {
+      viewedIds.add(record.variables.learningItemId)
+    }
+  }
+
+  const viewItem = (item: Recommendation) => {
+    setViewingItem(item)
+    if (!viewedIds.has(item.learning_item_id)) {
+      record.mutate({
+        learningItemId: item.learning_item_id,
+        interactionType: "viewed",
+      })
+    }
+  }
 
   return (
     <Card
@@ -95,10 +125,12 @@ export function RecommendationsCard({
                 <RecommendationRow
                   key={item.learning_item_id}
                   item={item}
-                  onInteract={(interactionType) =>
+                  isSaved={savedIds.has(item.learning_item_id)}
+                  onView={() => viewItem(item)}
+                  onSave={() =>
                     record.mutate({
                       learningItemId: item.learning_item_id,
-                      interactionType,
+                      interactionType: "saved",
                     })
                   }
                   disabled={record.isPending}
@@ -122,15 +154,9 @@ export function RecommendationsCard({
           </div>
         )}
 
-        {/*
-          The record request already left the page looking identical: the list
-          is the result, and a re-fetch usually returns it unchanged. Without a
-          visible acknowledgement the QA log read the buttons as "not
-          functioning". This states what was just recorded.
-        */}
-        {record.isSuccess && record.variables ? (
+        {record.isSuccess && record.variables?.interactionType === "saved" ? (
           <p role="status" className="mt-2 text-xs text-muted-foreground">
-            Recorded: {INTERACTION_TYPE_LABELS[record.variables.interactionType]}.
+            {INTERACTION_TYPE_LABELS.saved} for later.
           </p>
         ) : null}
 
@@ -139,6 +165,75 @@ export function RecommendationsCard({
             {normalizeApiError(record.error).message}
           </p>
         ) : null}
+
+        <Dialog
+          open={viewingItem !== null}
+          onOpenChange={(open) => {
+            if (!open) setViewingItem(null)
+          }}
+        >
+          {viewingItem ? (
+            <DialogContent className="sm:max-w-lg">
+              <DialogHeader>
+                <DialogTitle>{viewingItem.title}</DialogTitle>
+                <DialogDescription>{viewingItem.reason}</DialogDescription>
+              </DialogHeader>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">
+                  {ITEM_TYPE_LABELS[viewingItem.item_type] ??
+                    viewingItem.item_type}
+                </Badge>
+                {viewingItem.subject ? (
+                  <Badge variant="outline">{viewingItem.subject}</Badge>
+                ) : null}
+                {viewingItem.topic ? (
+                  <span className="text-xs text-muted-foreground">
+                    {viewingItem.topic}
+                  </span>
+                ) : null}
+              </div>
+
+              <p className="whitespace-pre-wrap text-sm leading-relaxed">
+                {viewingItem.description ||
+                  "No description accompanies this recommendation. Ask your teacher for the activity details."}
+              </p>
+
+              {viewingItem.relevance_score > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Match score: {viewingItem.relevance_score.toFixed(1)}
+                </p>
+              ) : null}
+
+              <DialogFooter>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={
+                    record.isPending ||
+                    savedIds.has(viewingItem.learning_item_id)
+                  }
+                  onClick={() =>
+                    record.mutate({
+                      learningItemId: viewingItem.learning_item_id,
+                      interactionType: "saved",
+                    })
+                  }
+                >
+                  <Save aria-hidden="true" />
+                  {savedIds.has(viewingItem.learning_item_id)
+                    ? "Saved"
+                    : "Save for later"}
+                </Button>
+                <DialogClose asChild>
+                  <Button type="button" variant="outline">
+                    Close
+                  </Button>
+                </DialogClose>
+              </DialogFooter>
+            </DialogContent>
+          ) : null}
+        </Dialog>
       </CardContent>
     </Card>
   )
@@ -151,17 +246,23 @@ const METHOD_EXPLANATION: Record<"cf" | "content_based", string> = {
 
 function RecommendationRow({
   item,
-  onInteract,
+  isSaved,
+  onView,
+  onSave,
   disabled,
 }: {
   item: Recommendation
-  onInteract: (type: "viewed" | "saved") => void
+  isSaved: boolean
+  onView: () => void
+  onSave: () => void
   disabled: boolean
 }) {
   return (
     <li
       className="student-recommendation-item"
-      data-subject-theme={getSubjectTheme(item.topic || item.title)}
+      data-subject-theme={getSubjectTheme(
+        item.subject || item.topic || item.title
+      )}
     >
       <span className="student-resource-icon" aria-hidden="true">
         <BookMarked />
@@ -171,7 +272,9 @@ function RecommendationRow({
           <Badge variant="secondary">
             {ITEM_TYPE_LABELS[item.item_type] ?? item.item_type}
           </Badge>
+          {item.subject ? <span>{item.subject}</span> : null}
           {item.topic ? <span>{item.topic}</span> : null}
+          {isSaved ? <Badge variant="outline">Saved</Badge> : null}
         </div>
         <h4>{item.title}</h4>
         <p className="text-xs text-muted-foreground">{item.reason}</p>
@@ -181,20 +284,20 @@ function RecommendationRow({
             size="xs"
             variant="outline"
             disabled={disabled}
-            onClick={() => onInteract("viewed")}
+            onClick={onView}
           >
             <Eye aria-hidden="true" />
-            {INTERACTION_TYPE_LABELS.viewed}
+            View
           </Button>
           <Button
             type="button"
             size="xs"
             variant="outline"
-            disabled={disabled}
-            onClick={() => onInteract("saved")}
+            disabled={disabled || isSaved}
+            onClick={onSave}
           >
-            <Bookmark aria-hidden="true" />
-            {INTERACTION_TYPE_LABELS.saved}
+            <BookmarkCheck aria-hidden="true" />
+            {isSaved ? "Saved" : "Save"}
           </Button>
         </div>
       </div>

@@ -21,9 +21,12 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.academics.models import (
     AcademicYear,
     Enrollment,
+    Grade,
     GradeLevel,
     GradingPeriod,
     Section,
+    Subject,
+    SubjectAssignment,
 )
 from apps.cms.models import LearningItem, StudentInteraction
 
@@ -278,6 +281,98 @@ class RecommendationEligibilityTest(RecommendationsTestBase):
         self.assertIn(response.data["data"]["method"], ("cf", "content_based"))
 
 
+class ImportedPerformanceRecommendationTest(RecommendationsTestBase):
+    """
+    Content-based recommendations must name the weak subject imported from the
+    student's marks, not return an arbitrary approved item.
+    """
+
+    def setUp(self):
+        super().setUp()
+        from apps.accounts.models import FacultyProfile
+
+        faculty_user = User.objects.create_user(
+            email="rec_faculty_subject@test.com",
+            password="pass12345",
+            first_name="Rec",
+            last_name="Faculty",
+            role="faculty",
+        )
+        self.faculty_profile = FacultyProfile.objects.create(
+            user=faculty_user, employee_id="RFAC001"
+        )
+        self.math = Subject.objects.create(
+            name="Mathematics", code="MATH-REC", grade_level=self.grade_level
+        )
+        self.english = Subject.objects.create(
+            name="English", code="ENG-REC", grade_level=self.grade_level
+        )
+        math_assignment = SubjectAssignment.objects.create(
+            subject=self.math,
+            faculty=self.faculty_profile,
+            section=self.section,
+            academic_year=self.academic_year,
+        )
+        english_assignment = SubjectAssignment.objects.create(
+            subject=self.english,
+            faculty=self.faculty_profile,
+            section=self.section,
+            academic_year=self.academic_year,
+        )
+        period = GradingPeriod.objects.get(academic_year=self.academic_year)
+        Grade.objects.create(
+            student=self.student,
+            subject_assignment=math_assignment,
+            grading_period=period,
+            score=62,
+            status=Grade.StatusChoices.FINALIZED,
+            encoded_by=self.faculty_profile,
+        )
+        Grade.objects.create(
+            student=self.student,
+            subject_assignment=english_assignment,
+            grading_period=period,
+            score=91,
+            status=Grade.StatusChoices.FINALIZED,
+            encoded_by=self.faculty_profile,
+        )
+
+        self.math_item = LearningItem.objects.create(
+            item_type=LearningItem.ItemType.LEARNING_RESOURCE,
+            title="Fractions refresher",
+            description="Rebuild the fraction skills the last quiz missed.",
+            subject=self.math,
+            grade_level=self.grade_level,
+            lifecycle_status=LearningItem.LifecycleStatus.APPROVED,
+            is_active=True,
+        )
+        self.english_item = LearningItem.objects.create(
+            item_type=LearningItem.ItemType.LEARNING_RESOURCE,
+            title="Essay structure review",
+            subject=self.english,
+            grade_level=self.grade_level,
+            lifecycle_status=LearningItem.LifecycleStatus.APPROVED,
+            is_active=True,
+        )
+
+    def test_recommendations_follow_the_weak_imported_subject(self):
+        self._auth(self.student_user)
+
+        response = self.client.get(
+            f"/api/v1/recommendations/students/{self.student.id}/"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        rows = response.data["data"]["recommendations"]
+        self.assertEqual([row["learning_item_id"] for row in rows], [str(self.math_item.id)])
+        self.assertEqual(rows[0]["subject"], "Mathematics")
+        self.assertEqual(
+            rows[0]["description"],
+            "Rebuild the fraction skills the last quiz missed.",
+        )
+        self.assertIn("Mathematics average 62.0 below target", rows[0]["reason"])
+
+
 class StudentInteractionWriteTest(RecommendationsTestBase):
     """
     The only write path into the CF signal.
@@ -302,6 +397,28 @@ class StudentInteractionWriteTest(RecommendationsTestBase):
             StudentInteraction.objects.filter(
                 student=self.student, learning_item=item
             ).exists()
+        )
+
+    def test_saved_item_is_returned_by_the_read_endpoint(self):
+        """
+        The saved marker must survive a reload. A POST acknowledgement alone
+        left the button looking unclicked after the page was revisited.
+        """
+        item = self._make_item("Algebra practice")
+        self._auth(self.student_user)
+
+        self.client.post(
+            "/api/v1/recommendations/interactions/",
+            {"learning_item": str(item.id), "interaction_type": "saved"},
+            format="json",
+        )
+        response = self.client.get(
+            f"/api/v1/recommendations/students/{self.student.id}/"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            str(item.id), response.data["data"]["saved_item_ids"]
         )
 
     def test_all_four_interaction_types_are_accepted(self):

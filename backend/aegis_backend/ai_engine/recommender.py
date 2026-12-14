@@ -234,11 +234,18 @@ def recommend_cf(
         item_obj = item_id_to_obj.get(iid)
         if item_obj is None:
             continue
+        # A zero-similarity candidate is not a recommendation: it only means
+        # the item was unseen, not that it fits this student. Returning it
+        # would hide the content-based path that can actually name a need.
+        if score <= 0:
+            continue
         results.append({
             "learning_item_id": iid,
             "title": item_obj.title,
+            "description": item_obj.description,
             "item_type": item_obj.item_type,
             "subject_id": str(item_obj.subject_id) if item_obj.subject_id else None,
+            "subject": item_obj.subject.name if item_obj.subject_id else None,
             "topic": item_obj.topic,
             "relevance_score": round(score, 4),
             "method": "cf_cosine",

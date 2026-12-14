@@ -73,6 +73,10 @@ def compute_student_features(
         "late_rate": None,
         "consultation_count": 0,
         "behavioral_count": 0,
+        #: Per-subject marks for the latest completed period. The resolver reads
+        #: this to recommend for the subject that is actually weak, instead of
+        #: treating the overall average as the only signal.
+        "subject_grades": [],
     }
 
     # --- Term gating (D3): use only completed periods ---
@@ -96,7 +100,15 @@ def compute_student_features(
         period_list = list(completed_grading_periods.order_by("order"))
     else:
         period_list = sorted(completed_grading_periods, key=lambda gp: gp.order)
-    latest_period = period_list[-1] if period_list else None
+
+    # A completed period with no finalized marks says nothing about this
+    # student. Schools can keep quarter and term calendars in one year, so the
+    # highest-order period may be empty while an earlier one holds the marks.
+    graded_period_ids = set(
+        grades.values_list("grading_period_id", flat=True).distinct()
+    )
+    graded_periods = [gp for gp in period_list if gp.id in graded_period_ids]
+    latest_period = graded_periods[-1] if graded_periods else None
     if latest_period is None:
         features["computation_status"] = "insufficient_data"
         return features
@@ -120,9 +132,45 @@ def compute_student_features(
     ).count()
     features["weak_subject_count"] = weak_count
 
-    # Grade trend: compare current period average vs previous period average
-    if len(period_list) >= 2:
-        prev_period = period_list[-2]
+    # Per-subject marks. `current_period_grades` is one row per subject
+    # assignment, so a subject can repeat only when the student has more than
+    # one assignment for it; average those instead of picking one arbitrarily.
+    subject_totals = {}
+    for grade in current_period_grades.select_related(
+        "subject_assignment__subject"
+    ):
+        subject = grade.subject_assignment.subject
+        bucket = subject_totals.setdefault(
+            str(subject.id),
+            {
+                "subject_id": str(subject.id),
+                "subject_code": subject.code,
+                "subject_name": subject.name,
+                "total": Decimal("0"),
+                "count": 0,
+            },
+        )
+        bucket["total"] += Decimal(str(grade.score))
+        bucket["count"] += 1
+
+    subject_grades = []
+    for bucket in subject_totals.values():
+        average = bucket["total"] / bucket["count"]
+        subject_grades.append(
+            {
+                "subject_id": bucket["subject_id"],
+                "subject_code": bucket["subject_code"],
+                "subject_name": bucket["subject_name"],
+                "score": round(float(average), 2),
+                "is_weak": average < Decimal(str(WEAK_SUBJECT_THRESHOLD)),
+            }
+        )
+    subject_grades.sort(key=lambda row: (row["score"], row["subject_name"]))
+    features["subject_grades"] = subject_grades
+
+    # Grade trend: compare the two latest periods the student has marks in.
+    if len(graded_periods) >= 2:
+        prev_period = graded_periods[-2]
         prev_grades = grades.filter(grading_period=prev_period)
         prev_avg = _safe_decimal_avg(prev_grades.values_list("score", flat=True))
         if prev_avg is not None and current_avg is not None:

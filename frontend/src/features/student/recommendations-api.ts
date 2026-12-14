@@ -26,8 +26,10 @@ export type RecommendationMethod = "cf" | "content_based"
 export interface Recommendation {
   learning_item_id: string
   title: string
+  description: string
   item_type: string
   subject_id: string | null
+  subject: string | null
   topic: string | null
   relevance_score: number
   /** Present on CF rows; the content-based path does not set it per item. */
@@ -41,6 +43,10 @@ export interface StudentRecommendations {
   recommendations: Recommendation[]
   fallback_used: boolean
   fallback_reason?: string
+  /** Item ids this student already marked saved, so the marker survives reload. */
+  saved_item_ids?: string[]
+  /** Item ids already opened, so a second View does not log another signal. */
+  viewed_item_ids?: string[]
 }
 
 export interface RecommendationApiResponse {
