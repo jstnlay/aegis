@@ -129,7 +129,7 @@ function summarise(points: readonly MonthPoint[]): {
  *
  * The panel's request was explicit: the graph must not stop at one summary per
  * term. The "All terms" view is the first level - Term 1 to Term 3 merged into
- * one monthly trend, narrowed by the page's 6/12-month range - and a term button
+ * one monthly trend, narrowed by the page's 6/12/24-month range - and a term button
  * drills into that term's months.
  *
  * A term with no records stays selectable and says so. A scope with one month

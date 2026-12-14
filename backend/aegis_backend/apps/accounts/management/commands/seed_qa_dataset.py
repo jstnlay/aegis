@@ -229,6 +229,11 @@ LEARNING_ITEM_TEMPLATES = (
     ("Remedial practice set", 1, ("remedial", "practice")),
     ("Concept review module", 2, ("review", "concept")),
     ("Guided study activity", 2, ("study_activity",)),
+    ("Video lesson", 1, ("video", "lesson")),
+    ("Practice worksheet", 1, ("worksheet", "practice")),
+    ("Quick check quiz", 2, ("quiz", "assessment")),
+    ("Study guide", 2, ("study_guide", "review")),
+    ("Flashcard deck", 1, ("flashcards", "memory")),
 )
 
 #: Items are declared for these subject codes only, so the pool stays small and

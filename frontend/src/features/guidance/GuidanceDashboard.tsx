@@ -663,6 +663,7 @@ export function GuidanceDashboard() {
                   >
                     <option value={6}>Last 6 months</option>
                     <option value={12}>Last 12 months</option>
+                    <option value={24}>Last 24 months</option>
                   </select>
                 </div>
               </CardHeader>

@@ -880,7 +880,12 @@ export function useStudentAcademicTrend(
   months?: number | null
 ) {
   return useQuery<AcademicTrend, Error>({
-    queryKey: ["analytics", "student-academic-trend", studentId, months ?? "all"],
+    queryKey: [
+      "analytics",
+      "student-academic-trend",
+      studentId,
+      months ?? "all",
+    ],
     enabled: Boolean(studentId),
     queryFn: async () => {
       const { data } = await apiClient.get<{
@@ -937,7 +942,7 @@ export function useStudentAttendanceTrend(
 /**
  * Per-period averages across the school. Staff or administrator.
  *
- * Reads every term on purpose: a 6/12-month trend has to span Term 1 to Term 3
+ * Reads every term on purpose: a 6/12/24-month trend has to span Term 1 to Term 3
  * and earlier school years. The month window is the only narrowing the reader
  * asks for here.
  */

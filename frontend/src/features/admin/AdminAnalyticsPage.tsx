@@ -103,12 +103,14 @@ const FORECAST_RANGES = [1, 3, 6, 12] as const
  * The month window for the trend charts.
  *
  * 12 months is the default because it is the shortest window that still holds
- * Term 1 through Term 3; 6 months is the recent slice. Every chart below reads
- * all terms, then keeps the months inside this window.
+ * Term 1 through Term 3; 6 months is the recent slice, and 24 months spans two
+ * school years. Every chart below reads all terms, then keeps the months inside
+ * this window.
  */
 const ACADEMIC_RANGES = [
   { value: 6, label: "Last 6 months" },
   { value: 12, label: "Last 12 months" },
+  { value: 24, label: "Last 24 months" },
 ] as const
 
 /** The metric each category tab projects. */
@@ -209,7 +211,7 @@ export function AdminAnalyticsPage() {
         <p className="max-w-prose text-xs text-muted-foreground">
           Applies to the academic, subject, section and attendance charts. Every
           chart reads all terms and keeps the months inside the window, so 12
-          months spans Term 1 to Term 3.
+          months spans Term 1 to Term 3 and 24 months spans two school years.
         </p>
       </div>
 

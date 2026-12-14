@@ -37,7 +37,7 @@ import {
  * parent → linked child, faculty → assigned scope, guidance/admin → any
  * student, so neither chart widens access.
  *
- * Both charts read every term and narrow only by the caller's 6/12-month
+ * Both charts read every term and narrow only by the caller's 6/12/24-month
  * window, matching the school-wide trend charts.
  */
 
