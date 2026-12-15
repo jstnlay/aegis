@@ -383,6 +383,59 @@ class LearningResourceAnswerTest(AccuracyBase):
         self.assertIn("don't have an approved learning resource", resp.data["reply"])
         self.assertNotIn("Algebra Practice Set", resp.data["reply"])
 
+    def test_reply_lists_resources_by_subject_on_separate_lines(self):
+        resp = self.ask("Do you have a module for Algebra?")
+        self.assertIn("\n• Mathematics: Algebra Practice Set", resp.data["reply"])
+        self.assertNotIn("; ", resp.data["reply"])
+
+    def test_resource_payload_includes_details_for_clickable_view(self):
+        from apps.cms.models import LearningItem
+
+        item = LearningItem.objects.get(title="Algebra Practice Set")
+        item.description = "Worked algebra examples for review."
+        item.topic = "Algebra"
+        item.save(update_fields=["description", "topic"])
+
+        resp = self.ask("Do you have a module for Algebra?")
+        resource = resp.data["data"]["resources"][0]
+
+        self.assertEqual(resource["learning_item_id"], str(item.id))
+        self.assertEqual(resource["description"], "Worked algebra examples for review.")
+        self.assertEqual(resource["topic"], "Algebra")
+        self.assertEqual(resource["subject"], "Mathematics")
+
+    def test_one_specific_resource_is_kept_per_subject(self):
+        from apps.cms.models import LearningItem
+
+        science = Subject.objects.create(
+            name="Science", code="SCI-7", grade_level=self.grade_level
+        )
+        for subject, title in (
+            (self.subject, "Study guide - Mathematics"),
+            (self.subject, "Practice worksheet - Mathematics"),
+            (science, "Study guide - Science"),
+            (science, "Practice worksheet - Science"),
+        ):
+            LearningItem.objects.create(
+                item_type=LearningItem.ItemType.LEARNING_RESOURCE,
+                title=title,
+                subject=subject,
+                lifecycle_status=LearningItem.LifecycleStatus.APPROVED,
+                is_active=True,
+            )
+
+        resp = self.ask("Where can I find study materials?")
+        resources = resp.data["data"]["resources"]
+
+        self.assertEqual(
+            {row["subject"] for row in resources}, {"Mathematics", "Science"}
+        )
+        self.assertEqual(len(resources), 2)
+        self.assertEqual(
+            len({row["title"] for row in resources}), len(resources)
+        )
+        self.assertEqual(resp.data["reply"].count("• "), 2)
+
 
 class TimeScopedAnswerTest(AccuracyBase):
     """

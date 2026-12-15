@@ -120,12 +120,16 @@ export interface LearningResource {
   id?: string
   learning_item_id?: string
   title?: string
+  description?: string | null
   item_type?: string
   subject?: string | null
+  topic?: string | null
   /** Why this item fits: the academic need, or the model's explanation. */
   reason?: string | null
   reason_source?: "deterministic" | "gemini" | string
   method?: string
+  source_type?: string
+  source_id?: string
   [key: string]: unknown
 }
 

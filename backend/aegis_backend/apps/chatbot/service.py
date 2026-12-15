@@ -538,22 +538,29 @@ def get_learning_resources(user, subject=None, limit=5, query=None) -> list[dict
     items = queryset.order_by("title", "id")
     rows: list[dict[str, Any]] = []
     seen: set[tuple[str, Any]] = set()
+    seen_subjects: set[str] = set()
     for item in items:
         # The CMS import can leave several rows with the same title (a re-run
         # of a seed or a sync). Listing "Concept review module — Mathematics"
         # three times is not three resources, so the reply shows it once.
-        key = (
-            item.title.strip().lower(),
-            (item.subject.name if item.subject else "").strip().lower(),
-        )
+        subject_name = item.subject.name if item.subject else None
+        subject_key = (subject_name or "").strip().lower()
+        key = (item.title.strip().lower(), subject_key)
         if key in seen:
             continue
+        # One specific resource per subject keeps a general answer readable
+        # instead of stacking near-identical items from one subject.
+        if subject_key in seen_subjects:
+            continue
         seen.add(key)
+        seen_subjects.add(subject_key)
         rows.append(
             {
+                "learning_item_id": str(item.id),
                 "title": item.title,
+                "description": item.description,
                 "item_type": item.item_type,
-                "subject": item.subject.name if item.subject else None,
+                "subject": subject_name,
                 "topic": item.topic,
                 "source_type": item.source_type,
                 "source_id": item.source_id,
@@ -611,6 +618,7 @@ def get_performance_learning_resources(
 
     need_reason = _need_reason(result.get("needs") or [])
     rows: list[dict[str, Any]] = []
+    seen_subjects: set[str] = set()
     for row in recommendations:
         item = items.get(str(row.get("learning_item_id")))
         if item is None:
@@ -618,6 +626,10 @@ def get_performance_learning_resources(
         subject_name = item.subject.name if item.subject else None
         if subject and subject.lower() not in (subject_name or "").lower():
             continue
+        subject_key = (subject_name or "").strip().lower()
+        if subject_key in seen_subjects:
+            continue
+        seen_subjects.add(subject_key)
         # Gemini's wording is kept only when it actually wrote one; otherwise
         # the deterministic reason names the need the feature snapshot found.
         written_by_model = row.get("reason_source") == "gemini"
@@ -625,14 +637,18 @@ def get_performance_learning_resources(
         rows.append(
             {
                 "title": item.title,
+                "description": item.description,
                 "subject": subject_name,
                 "item_type": item.item_type,
+                "topic": item.topic,
                 "reason": reason or row.get("reason"),
                 "reason_source": (
                     "gemini" if written_by_model else "deterministic"
                 ),
                 "method": row.get("method") or result.get("method"),
                 "learning_item_id": str(item.id),
+                "source_type": item.source_type,
+                "source_id": item.source_id,
             }
         )
         if len(rows) >= limit:
@@ -1282,24 +1298,27 @@ def _deterministic_reply(user, intent: ChatIntent, entities, context, data=None)
                 "I don't have an approved learning resource for that yet. Try "
                 "naming a subject, or ask your teacher what to use."
             )
+        # One resource per line, prefixed by subject, so the answer reads as a
+        # short organized list instead of a semicolon-joined paragraph.
+        def _resource_line(row: dict[str, Any]) -> str:
+            subject = row.get("subject")
+            title = row.get("title") or "Untitled resource"
+            line = f"{subject}: {title}" if subject else title
+            reason = (row.get("reason") or "").strip()
+            if reason:
+                line += f" — {reason}"
+            return f"• {line}"
+
         if any(row.get("reason") for row in resources):
-            listed = "; ".join(
-                row["title"]
-                + (f" ({row['subject']})" if row.get("subject") else "")
-                + (f" — {row['reason']}" if row.get("reason") else "")
-                for row in resources
-            )
+            listed = "\n".join(_resource_line(row) for row in resources)
             return (
-                "These approved resources fit what your records show: "
-                f"{listed}. Your teacher may have more in class."
+                "These approved resources fit what your records show:\n"
+                f"{listed}\nYour teacher may have more in class."
             )
-        listed = "; ".join(
-            row["title"] + (f" ({row['subject']})" if row.get("subject") else "")
-            for row in resources
-        )
+        listed = "\n".join(_resource_line(row) for row in resources)
         return (
-            f"These are the approved learning resources I can see: {listed}. "
-            "Your teacher may have more in class."
+            "These are the approved learning resources I can see:\n"
+            f"{listed}\nYour teacher may have more in class."
         )
     # The honest tail. Naming what this assistant cannot answer is the whole
     # point: a confident non-answer is what made the old tail read as wrong.

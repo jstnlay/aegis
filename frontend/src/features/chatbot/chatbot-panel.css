@@ -537,6 +537,139 @@
   margin-top: 12px;
   color: #735851;
 }
+.aegis-chat-resources {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.aegis-chat-resources-heading {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #8a6f7a;
+}
+.aegis-chat-resources-heading svg {
+  width: 12px;
+  height: 12px;
+}
+.aegis-chat-resource-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.aegis-chat-resource-subject {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 11px;
+  font-weight: 650;
+  color: #6f4a5a;
+}
+.aegis-chat-resource-subject::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #a76e82;
+}
+.aegis-chat-resource-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.aegis-chat-resource {
+  border: 1px solid #e8d8de;
+  border-radius: 10px;
+  background: #fff;
+  overflow: hidden;
+}
+.aegis-chat-resource-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms;
+}
+.aegis-chat-resource-button:hover,
+.aegis-chat-resource-button[aria-expanded="true"] {
+  background: #faf3f6;
+}
+.aegis-chat-resource-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.aegis-chat-resource-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+.aegis-chat-resource-title {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #4a2c3a;
+}
+.aegis-chat-resource-type {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f1e4ea;
+  color: #844457;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.aegis-chat-resource-reason {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #79666f;
+}
+.aegis-chat-resource-chevron {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: #a56d81;
+  transition: transform 160ms;
+}
+.aegis-chat-resource-button[aria-expanded="true"] .aegis-chat-resource-chevron {
+  transform: rotate(180deg);
+}
+.aegis-chat-resource-detail {
+  padding: 8px 10px 10px;
+  border-top: 1px solid #f0e1e6;
+  background: #fffbfc;
+  color: #6b5860;
+  font-size: 11px;
+  line-height: 1.55;
+}
+.aegis-chat-resource-detail p + p {
+  margin-top: 4px;
+}
+.aegis-chat-resource-detail .font-medium {
+  color: #4a2c3a;
+  font-weight: 600;
+}
 .aegis-chat-thinking {
   display: flex;
   align-items: center;

@@ -112,10 +112,11 @@ describe("ChatbotPanel", () => {
     expect(screen.getByText(/91.50%/)).toBeInTheDocument()
   })
 
-  it("shows a recommended resource's subject and reason", async () => {
+  it("groups resources by subject and opens details when clicked", async () => {
     vi.mocked(apiClient.post).mockResolvedValue({
       data: {
-        reply: "These approved resources fit what your records show.",
+        reply:
+          "These approved resources fit what your records show:\n• Mathematics: Fractions review module — Term average 60.0 below target",
         intent: "ask_learning_resource",
         urgency: "normal",
         data: {
@@ -123,29 +124,59 @@ describe("ChatbotPanel", () => {
             {
               learning_item_id: "li-1",
               title: "Fractions review module",
+              description: "Practice fractions with guided examples.",
+              item_type: "learning_resource",
               subject: "Mathematics",
+              topic: "Fractions",
               reason: "Term average 60.0 below target",
               reason_source: "deterministic",
               method: "content_based",
+            },
+            {
+              learning_item_id: "li-2",
+              title: "Lab safety video",
+              description: "Watch the lab safety walkthrough before class.",
+              item_type: "learning_resource",
+              subject: "Science",
+              reason: "Science average 72.0 below target",
             },
           ],
         },
       },
     })
     renderPanel()
-    fireEvent.click(screen.getByRole("button", { name: "What is my grade in Math?" }))
+    fireEvent.click(
+      screen.getByRole("button", { name: "What is my grade in Math?" })
+    )
 
     expect(
       await screen.findByText("Fractions review module")
     ).toBeInTheDocument()
-    expect(screen.getByText(/· Mathematics/)).toBeInTheDocument()
-    expect(screen.getByText("Term average 60.0 below target")).toBeInTheDocument()
+    expect(
+      screen.getByRole("heading", { name: "Mathematics" })
+    ).toBeInTheDocument()
+    expect(screen.getByRole("heading", { name: "Science" })).toBeInTheDocument()
+    expect(
+      screen.getByText("Term average 60.0 below target")
+    ).toBeInTheDocument()
+
+    const resourceButton = screen.getByRole("button", {
+      name: /Fractions review module/,
+    })
+    expect(resourceButton).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(resourceButton)
+    expect(resourceButton).toHaveAttribute("aria-expanded", "true")
+    expect(
+      screen.getByText("Practice fractions with guided examples.")
+    ).toBeInTheDocument()
+    expect(screen.getByText("Fractions")).toBeInTheDocument()
   })
 
   it("renders the intervention plan with the pattern each step answers", async () => {
     vi.mocked(apiClient.post).mockResolvedValue({
       data: {
-        reply: "For Ana, the patterns are: high alert open 2 day(s). Consider:\n1. Check in.",
+        reply:
+          "For Ana, the patterns are: high alert open 2 day(s). Consider:\n1. Check in.",
         intent: "ask_intervention_strategy",
         urgency: "normal",
         data: {
@@ -172,7 +203,9 @@ describe("ChatbotPanel", () => {
     expect(
       await screen.findByText("Intervention plan for Ana Reyes")
     ).toBeInTheDocument()
-    expect(screen.getAllByText(/high alert open 2 day\(s\)/).length).toBeGreaterThan(0)
+    expect(
+      screen.getAllByText(/high alert open 2 day\(s\)/).length
+    ).toBeGreaterThan(0)
     expect(
       screen.getByText("Same-week check-in and family contact")
     ).toBeInTheDocument()

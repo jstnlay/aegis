@@ -2,6 +2,8 @@ import "./chatbot-panel.css"
 import {
   ArrowLeft,
   ArrowUp,
+  BookOpen,
+  ChevronDown,
   History,
   Info,
   Plus,
@@ -34,6 +36,7 @@ import {
   useSendChatMessage,
   type ChatMessage,
   type ChatResponse,
+  type LearningResource,
 } from "@/features/chatbot/api"
 import { normalizeApiError } from "@/lib/error"
 
@@ -790,26 +793,7 @@ function ResponseDetail({ response }: { response: ChatResponse }) {
       ) : null}
 
       {resources.length > 0 ? (
-        <ul className="space-y-1">
-          {resources.map((resource, index) => (
-            <li key={resource.learning_item_id ?? resource.id ?? `${resource.title}-${index}`}>
-              <span className="font-medium">
-                {resource.title ?? "Untitled resource"}
-              </span>
-              {resource.subject ? (
-                <span className="text-muted-foreground">
-                  {" "}
-                  · {resource.subject}
-                </span>
-              ) : null}
-              {resource.reason ? (
-                <span className="block text-xs text-muted-foreground">
-                  {resource.reason}
-                </span>
-              ) : null}
-            </li>
-          ))}
-        </ul>
+        <ResourceRecommendations resources={resources} />
       ) : null}
 
       {/*
@@ -881,6 +865,113 @@ function ResponseDetail({ response }: { response: ChatResponse }) {
       ) : response.escalated ? (
         <Badge variant="destructive">Notified Guidance</Badge>
       ) : null}
+    </div>
+  )
+}
+
+const RESOURCE_TYPE_LABELS: Record<string, string> = {
+  study_activity: "Study activity",
+  learning_resource: "Learning resource",
+  learning_strategy: "Learning strategy",
+}
+
+function groupResources(resources: readonly LearningResource[]) {
+  const groups = new Map<string, LearningResource[]>()
+  for (const resource of resources) {
+    const subject = resource.subject?.trim() || "General"
+    const group = groups.get(subject)
+    if (group) group.push(resource)
+    else groups.set(subject, [resource])
+  }
+  return [...groups.entries()]
+}
+
+/**
+ * Resource recommendations grouped by subject. Each card is a button that
+ * opens the resource's description and topic, so a student can read one
+ * specific resource per subject without a wall of text.
+ */
+function ResourceRecommendations({
+  resources,
+}: {
+  resources: readonly LearningResource[]
+}) {
+  const [openKey, setOpenKey] = useState<string | null>(null)
+  const groups = groupResources(resources)
+
+  return (
+    <div className="aegis-chat-resources">
+      <p className="aegis-chat-resources-heading">
+        <BookOpen aria-hidden="true" />
+        Recommended resources
+      </p>
+      {groups.map(([subject, items]) => (
+        <section
+          key={subject}
+          className="aegis-chat-resource-group"
+          aria-label={`${subject} resources`}
+        >
+          <h4 className="aegis-chat-resource-subject">{subject}</h4>
+          <ul className="aegis-chat-resource-list">
+            {items.map((resource, index) => {
+              const key =
+                resource.learning_item_id ??
+                resource.id ??
+                `${resource.title}-${index}`
+              const isOpen = openKey === key
+              const typeLabel =
+                resource.item_type &&
+                (RESOURCE_TYPE_LABELS[resource.item_type] ?? resource.item_type)
+              return (
+                <li key={key} className="aegis-chat-resource">
+                  <button
+                    type="button"
+                    className="aegis-chat-resource-button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenKey(isOpen ? null : key)}
+                  >
+                    <span className="aegis-chat-resource-copy">
+                      <span className="aegis-chat-resource-title-row">
+                        <span className="aegis-chat-resource-title">
+                          {resource.title ?? "Untitled resource"}
+                        </span>
+                        {typeLabel ? (
+                          <span className="aegis-chat-resource-type">
+                            {typeLabel}
+                          </span>
+                        ) : null}
+                      </span>
+                      {resource.reason ? (
+                        <span className="aegis-chat-resource-reason">
+                          {resource.reason}
+                        </span>
+                      ) : null}
+                    </span>
+                    <ChevronDown
+                      aria-hidden="true"
+                      className="aegis-chat-resource-chevron"
+                    />
+                  </button>
+                  {isOpen ? (
+                    <div className="aegis-chat-resource-detail">
+                      {resource.topic ? (
+                        <p>
+                          <span className="font-medium">Topic:</span>{" "}
+                          {resource.topic}
+                        </p>
+                      ) : null}
+                      <p>
+                        {resource.description ||
+                          "No description is attached to this resource yet. Ask your teacher for the activity details."}
+                      </p>
+                    </div>
+                  ) : null}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      ))}
     </div>
   )
 }
