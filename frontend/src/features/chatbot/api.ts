@@ -124,6 +124,8 @@ export interface LearningResource {
   item_type?: string
   subject?: string | null
   topic?: string | null
+  /** Public link the student opens for this resource. */
+  url?: string | null
   /** Why this item fits: the academic need, or the model's explanation. */
   reason?: string | null
   reason_source?: "deterministic" | "gemini" | string

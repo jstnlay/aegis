@@ -22,6 +22,7 @@ from typing import Any
 from apps.chatbot.policies import _month_name, parse_message
 from apps.chatbot.retrieval import retrieve
 from apps.chatbot.taxonomy import ChatIntent, UrgencyLevel
+from apps.cms.resource_links import learning_item_url
 
 logger = logging.getLogger(__name__)
 
@@ -535,7 +536,9 @@ def get_learning_resources(user, subject=None, limit=5, query=None) -> list[dict
     elif query:
         queryset = _filter_items_by_query(queryset, query)
 
-    items = queryset.order_by("title", "id")
+    items = queryset.select_related("subject", "grade_level").order_by(
+        "title", "id"
+    )
     rows: list[dict[str, Any]] = []
     seen: set[tuple[str, Any]] = set()
     seen_subjects: set[str] = set()
@@ -562,6 +565,7 @@ def get_learning_resources(user, subject=None, limit=5, query=None) -> list[dict
                 "item_type": item.item_type,
                 "subject": subject_name,
                 "topic": item.topic,
+                "url": learning_item_url(item),
                 "source_type": item.source_type,
                 "source_id": item.source_id,
             }
@@ -611,7 +615,7 @@ def get_performance_learning_resources(
     items = {
         str(item.id): item
         for item in LearningItem.objects.filter(id__in=item_ids).select_related(
-            "subject"
+            "subject", "grade_level"
         )
         if item.is_recommendation_eligible
     }
@@ -641,6 +645,7 @@ def get_performance_learning_resources(
                 "subject": subject_name,
                 "item_type": item.item_type,
                 "topic": item.topic,
+                "url": learning_item_url(item),
                 "reason": reason or row.get("reason"),
                 "reason_source": (
                     "gemini" if written_by_model else "deterministic"

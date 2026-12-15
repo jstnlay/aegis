@@ -102,6 +102,7 @@ from apps.assessments.models import (
 )
 from apps.attendance.models import AttendanceRecord
 from apps.cms.models import LearningItem
+from apps.cms.resource_links import deped_resource_search_url
 from apps.guidance.models import (
     BehavioralNote,
     ConsultationRecord,
@@ -792,7 +793,11 @@ class Command(BaseCommand):
             if code not in LEARNING_ITEM_AREA_CODES:
                 continue
             for topic, difficulty, tags in LEARNING_ITEM_TEMPLATES:
-                self._get_or_create(
+                url = deped_resource_search_url(
+                    f"{topic} {subject.name} "
+                    f"{grade_levels[level_number].name}"
+                )
+                item = self._get_or_create(
                     LearningItem,
                     "LearningItem",
                     {"title": f"{topic} — {subject.name}", "subject": subject},
@@ -803,6 +808,7 @@ class Command(BaseCommand):
                             f"({grade_levels[level_number].name})."
                         ),
                         "topic": topic,
+                        "url": url,
                         "grade_level": grade_levels[level_number],
                         "tags": list(tags),
                         "difficulty": difficulty,
@@ -810,6 +816,11 @@ class Command(BaseCommand):
                         "is_active": True,
                     },
                 )
+                # Existing seeded pools predate the URL field; fill only the
+                # empty link so a school-authored URL is never overwritten.
+                if not item.url:
+                    item.url = url
+                    item.save(update_fields=["url"])
 
     def _seed_grading_periods(self, academic_year):
         """

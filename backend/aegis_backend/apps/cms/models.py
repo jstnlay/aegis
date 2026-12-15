@@ -114,6 +114,12 @@ class LearningItem(TimestampedModel):
         default="",
         help_text="Brief description for recommendation display.",
     )
+    url = models.URLField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Public link a student opens for this resource.",
+    )
 
     # Academic classification
     subject = models.ForeignKey(

@@ -394,7 +394,8 @@ class LearningResourceAnswerTest(AccuracyBase):
         item = LearningItem.objects.get(title="Algebra Practice Set")
         item.description = "Worked algebra examples for review."
         item.topic = "Algebra"
-        item.save(update_fields=["description", "topic"])
+        item.url = "https://example.test/algebra-practice"
+        item.save(update_fields=["description", "topic", "url"])
 
         resp = self.ask("Do you have a module for Algebra?")
         resource = resp.data["data"]["resources"][0]
@@ -403,6 +404,17 @@ class LearningResourceAnswerTest(AccuracyBase):
         self.assertEqual(resource["description"], "Worked algebra examples for review.")
         self.assertEqual(resource["topic"], "Algebra")
         self.assertEqual(resource["subject"], "Mathematics")
+        self.assertEqual(resource["url"], "https://example.test/algebra-practice")
+
+    def test_resource_without_authored_url_gets_a_deped_search_link(self):
+        resp = self.ask("Do you have a module for Algebra?")
+        resource = resp.data["data"]["resources"][0]
+
+        self.assertTrue(
+            resource["url"].startswith("https://lrmds.deped.gov.ph/search?"),
+            resource["url"],
+        )
+        self.assertIn("Algebra", resource["url"])
 
     def test_one_specific_resource_is_kept_per_subject(self):
         from apps.cms.models import LearningItem

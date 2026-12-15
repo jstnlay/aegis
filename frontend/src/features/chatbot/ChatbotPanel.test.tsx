@@ -112,7 +112,7 @@ describe("ChatbotPanel", () => {
     expect(screen.getByText(/91.50%/)).toBeInTheDocument()
   })
 
-  it("groups resources by subject and opens details when clicked", async () => {
+  it("groups resources by subject, links resources, and opens details", async () => {
     vi.mocked(apiClient.post).mockResolvedValue({
       data: {
         reply:
@@ -128,6 +128,7 @@ describe("ChatbotPanel", () => {
               item_type: "learning_resource",
               subject: "Mathematics",
               topic: "Fractions",
+              url: "https://example.test/fractions",
               reason: "Term average 60.0 below target",
               reason_source: "deterministic",
               method: "content_based",
@@ -160,12 +161,25 @@ describe("ChatbotPanel", () => {
       screen.getByText("Term average 60.0 below target")
     ).toBeInTheDocument()
 
-    const resourceButton = screen.getByRole("button", {
+    const resourceLink = screen.getByRole("link", {
       name: /Fractions review module/,
     })
-    expect(resourceButton).toHaveAttribute("aria-expanded", "false")
-    fireEvent.click(resourceButton)
-    expect(resourceButton).toHaveAttribute("aria-expanded", "true")
+    expect(resourceLink).toHaveAttribute(
+      "href",
+      "https://example.test/fractions"
+    )
+    expect(resourceLink).toHaveAttribute("target", "_blank")
+    expect(resourceLink).toHaveAttribute("rel", "noopener noreferrer")
+    expect(
+      screen.queryByRole("link", { name: /Lab safety video/ })
+    ).toBeNull()
+
+    const detailsButton = screen.getByRole("button", {
+      name: "Details for Fractions review module",
+    })
+    expect(detailsButton).toHaveAttribute("aria-expanded", "false")
+    fireEvent.click(detailsButton)
+    expect(detailsButton).toHaveAttribute("aria-expanded", "true")
     expect(
       screen.getByText("Practice fractions with guided examples.")
     ).toBeInTheDocument()

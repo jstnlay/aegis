@@ -390,12 +390,19 @@ class ChatbotPerformanceResourceTest(ChatbotAPIBase):
             student=self.student_profile, subject_assignment=self.sa
         ).update(score=Decimal("60"))
 
-    def _approved_item(self, *, subject=None, title="Concept review module"):
+    def _approved_item(
+        self,
+        *,
+        subject=None,
+        title="Concept review module",
+        url="https://example.test/resource",
+    ):
         from apps.cms.models import LearningItem
 
         return LearningItem.objects.create(
             item_type=LearningItem.ItemType.LEARNING_RESOURCE,
             title=title,
+            url=url,
             subject=subject or self.subject,
             grade_level=self.grade_level,
             lifecycle_status=LearningItem.LifecycleStatus.APPROVED,
@@ -413,6 +420,7 @@ class ChatbotPerformanceResourceTest(ChatbotAPIBase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["learning_item_id"], str(item.id))
         self.assertEqual(rows[0]["subject"], "Mathematics")
+        self.assertEqual(rows[0]["url"], "https://example.test/resource")
         self.assertIn("below target", rows[0]["reason"])
         self.assertEqual(rows[0]["reason_source"], "deterministic")
         self.assertIn(rows[0]["method"], ("cf", "content_based"))

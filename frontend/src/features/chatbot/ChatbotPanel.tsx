@@ -4,6 +4,7 @@ import {
   ArrowUp,
   BookOpen,
   ChevronDown,
+  ExternalLink,
   History,
   Info,
   Plus,
@@ -886,10 +887,17 @@ function groupResources(resources: readonly LearningResource[]) {
   return [...groups.entries()]
 }
 
+function safeResourceUrl(value?: string | null): string | null {
+  const url = value?.trim()
+  if (!url || !/^https?:\/\//i.test(url)) return null
+  return url
+}
+
 /**
- * Resource recommendations grouped by subject. Each card is a button that
- * opens the resource's description and topic, so a student can read one
- * specific resource per subject without a wall of text.
+ * Resource recommendations grouped by subject. Each card links to the resource
+ * when it has a public URL and keeps a separate control for the description and
+ * topic, so a student can open one specific resource per subject without a
+ * wall of text.
  */
 function ResourceRecommendations({
   resources,
@@ -919,39 +927,75 @@ function ResourceRecommendations({
                 resource.id ??
                 `${resource.title}-${index}`
               const isOpen = openKey === key
+              const title = resource.title ?? "Untitled resource"
               const typeLabel =
                 resource.item_type &&
                 (RESOURCE_TYPE_LABELS[resource.item_type] ?? resource.item_type)
+              const url = safeResourceUrl(resource.url)
+              const toggleDetails = () =>
+                setOpenKey(isOpen ? null : key)
+              const summary = (
+                <span className="aegis-chat-resource-copy">
+                  <span className="aegis-chat-resource-title-row">
+                    <span className="aegis-chat-resource-title">{title}</span>
+                    {typeLabel ? (
+                      <span className="aegis-chat-resource-type">
+                        {typeLabel}
+                      </span>
+                    ) : null}
+                  </span>
+                  {resource.reason ? (
+                    <span className="aegis-chat-resource-reason">
+                      {resource.reason}
+                    </span>
+                  ) : null}
+                </span>
+              )
               return (
                 <li key={key} className="aegis-chat-resource">
-                  <button
-                    type="button"
-                    className="aegis-chat-resource-button"
-                    aria-expanded={isOpen}
-                    onClick={() => setOpenKey(isOpen ? null : key)}
-                  >
-                    <span className="aegis-chat-resource-copy">
-                      <span className="aegis-chat-resource-title-row">
-                        <span className="aegis-chat-resource-title">
-                          {resource.title ?? "Untitled resource"}
-                        </span>
-                        {typeLabel ? (
-                          <span className="aegis-chat-resource-type">
-                            {typeLabel}
-                          </span>
-                        ) : null}
-                      </span>
-                      {resource.reason ? (
-                        <span className="aegis-chat-resource-reason">
-                          {resource.reason}
-                        </span>
-                      ) : null}
-                    </span>
-                    <ChevronDown
-                      aria-hidden="true"
-                      className="aegis-chat-resource-chevron"
-                    />
-                  </button>
+                  <div className="aegis-chat-resource-row">
+                    {url ? (
+                      <a
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="aegis-chat-resource-button aegis-chat-resource-link"
+                      >
+                        {summary}
+                        <ExternalLink
+                          aria-hidden="true"
+                          className="aegis-chat-resource-open"
+                        />
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="aegis-chat-resource-button"
+                        aria-expanded={isOpen}
+                        onClick={toggleDetails}
+                      >
+                        {summary}
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="aegis-chat-resource-chevron"
+                        />
+                      </button>
+                    )}
+                    {url ? (
+                      <button
+                        type="button"
+                        className="aegis-chat-resource-toggle"
+                        aria-label={`Details for ${title}`}
+                        aria-expanded={isOpen}
+                        onClick={toggleDetails}
+                      >
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="aegis-chat-resource-chevron"
+                        />
+                      </button>
+                    ) : null}
+                  </div>
                   {isOpen ? (
                     <div className="aegis-chat-resource-detail">
                       {resource.topic ? (
