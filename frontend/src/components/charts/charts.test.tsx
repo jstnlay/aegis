@@ -756,6 +756,24 @@ describe("ForecastChart", () => {
     expect(label).toContain("2026-06 (3 months ahead): 72.5%")
   })
 
+  it("keeps every month of the selected term on the axis", async () => {
+    renderChart(
+      <ForecastChart
+        data={forecast}
+        isLoading={false}
+        error={null}
+        termStart="2026-01-01"
+        termEnd="2026-05-31"
+      />
+    )
+
+    const label =
+      (await screen.findByRole("img")).getAttribute("aria-label") ?? ""
+    expect(label).toContain("2026-04: no data recorded")
+    expect(label).toContain("2026-05: no data recorded")
+    expect(label).toContain("2026-06 (3 months ahead): 72.5%")
+  })
+
   it("renders a failed request as an error, never an empty chart", async () => {
     renderChart(
       <ForecastChart

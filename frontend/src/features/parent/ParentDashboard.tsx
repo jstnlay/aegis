@@ -32,6 +32,13 @@ import {
 } from "@/components/feedback/Feedback"
 import { Label } from "@/components/ui/label"
 import { MetricCard } from "@/components/ui/metric-card"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/features/auth/AuthContext"
 import { useLinkedStudents, useSelectedChild } from "@/features/parent/api"
@@ -267,16 +274,22 @@ function ParentDashboard() {
             >
               Academic and attendance trend range
             </Label>
-            <select
-              id="parent-trend-range"
-              value={trendMonths}
-              onChange={(event) => setTrendMonths(Number(event.target.value))}
-              className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+            <Select
+              value={String(trendMonths)}
+              onValueChange={(value) => setTrendMonths(Number(value))}
             >
-              <option value={6}>Last 6 months</option>
-              <option value={12}>Last 12 months</option>
-              <option value={24}>Last 24 months</option>
-            </select>
+              <SelectTrigger
+                id="parent-trend-range"
+                className="h-9 w-40 bg-background"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="6">Last 6 months</SelectItem>
+                <SelectItem value="12">Last 12 months</SelectItem>
+                <SelectItem value="24">Last 24 months</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           <div className="parent-dashboard-columns">

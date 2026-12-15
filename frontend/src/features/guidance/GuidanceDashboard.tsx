@@ -19,6 +19,13 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { MetricCard } from "@/components/ui/metric-card"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/features/auth/AuthContext"
 import {
@@ -653,18 +660,23 @@ export function GuidanceDashboard() {
               <CardHeader>
                 <div className="flex items-center justify-between gap-2">
                   <CardTitle>Monthly Trend</CardTitle>
-                  <select
-                    aria-label="Monthly trend range"
-                    value={trendMonths}
-                    onChange={(event) =>
-                      setTrendMonths(Number(event.target.value))
-                    }
-                    className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  <Select
+                    value={String(trendMonths)}
+                    onValueChange={(value) => setTrendMonths(Number(value))}
                   >
-                    <option value={6}>Last 6 months</option>
-                    <option value={12}>Last 12 months</option>
-                    <option value={24}>Last 24 months</option>
-                  </select>
+                    <SelectTrigger
+                      aria-label="Monthly trend range"
+                      size="sm"
+                      className="h-8 w-36 bg-background text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="6">Last 6 months</SelectItem>
+                      <SelectItem value="12">Last 12 months</SelectItem>
+                      <SelectItem value="24">Last 24 months</SelectItem>
+                    </SelectContent>
+                  </Select>
                 </div>
               </CardHeader>
               <CardContent>

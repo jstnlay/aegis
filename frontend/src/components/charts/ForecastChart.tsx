@@ -28,8 +28,9 @@ import type { ForecastResult } from "@/features/admin/api"
  * The projection is an extension of the recorded line, not a second series
  * with equal standing: the first `Recorded` segment is solid, the segment that
  * reaches the estimate is dashed, and the tooltip names the projected month.
- * Months the backend did not record are not invented; the x-axis is exactly
- * the coverage the response reported plus the single projected point.
+ * When a term is selected, every calendar month of that term is kept on the
+ * axis with a gap for months the backend did not record, so the chart shows
+ * the whole term instead of only the imported month.
  */
 
 /** `2026-01` + 3 → `2026-04`, in UTC so a local timezone cannot shift the month. */
@@ -43,41 +44,71 @@ function addMonths(month: string, offset: number): string {
   )}`
 }
 
+/** Every calendar month key between two ISO dates, inclusive. */
+function monthsInRange(start: string, end: string): string[] {
+  const [startYear, startMonth] = start.split("-").map(Number)
+  const [endYear, endMonth] = end.split("-").map(Number)
+  if (!startYear || !startMonth || !endYear || !endMonth) return []
+  const keys: string[] = []
+  let index = startYear * 12 + (startMonth - 1)
+  const last = endYear * 12 + (endMonth - 1)
+  while (index <= last) {
+    const year = Math.floor(index / 12)
+    const month = (index % 12) + 1
+    keys.push(`${year}-${String(month).padStart(2, "0")}`)
+    index += 1
+  }
+  return keys
+}
+
 export function ForecastChart({
   data,
   isLoading,
   error,
+  termStart,
+  termEnd,
 }: {
   data: ForecastResult | undefined
   isLoading: boolean
   error: unknown
+  termStart?: string | null
+  termEnd?: string | null
 }) {
   const series = data?.series ?? []
   const last = series[series.length - 1]
   const estimate = data?.estimate ?? null
   const unit = data?.unit ?? "count"
 
+  const recordedByMonth = new Map(
+    series.map((point) => [point.month, point.value])
+  )
+  const monthKeys = new Set(recordedByMonth.keys())
+  if (termStart && termEnd) {
+    for (const key of monthsInRange(termStart, termEnd)) monthKeys.add(key)
+  }
+  const projectedMonth =
+    last && estimate !== null ? addMonths(last.month, data?.months ?? 0) : null
+  const hasProjection = projectedMonth !== null && estimate !== null
+  if (projectedMonth !== null) monthKeys.add(projectedMonth)
+
   const points: {
     month: string
     recorded: number | null
     projected: number | null
-  }[] = series.map((point, index) => ({
-    month: point.month,
-    // The projected key repeats the final recorded value so the dashed line
-    // starts where the solid line ends; nothing earlier is duplicated.
-    recorded: point.value,
-    projected: index === series.length - 1 ? point.value : null,
-  }))
-  const projectedMonth =
-    last && estimate !== null ? addMonths(last.month, data?.months ?? 0) : null
-  const hasProjection = projectedMonth !== null && estimate !== null
-  if (projectedMonth !== null && estimate !== null) {
-    points.push({
-      month: projectedMonth,
-      recorded: null,
-      projected: estimate,
-    })
-  }
+  }[] = [...monthKeys].sort().map((month) => {
+    const recorded = recordedByMonth.get(month) ?? null
+    let projected: number | null = null
+    if (hasProjection) {
+      // The projected key repeats the final recorded value so the dashed line
+      // starts where the solid line ends; nothing earlier is duplicated.
+      if (month === last?.month) projected = recorded
+      else if (month === projectedMonth) projected = estimate
+    }
+    return { month, recorded, projected }
+  })
+  const emptyMonths = points
+    .filter((point) => point.recorded === null && point.projected === null)
+    .map((point) => point.month)
 
   const formatValue = (value: number | null | undefined) =>
     unit === "percent" ? formatPercentValue(value) : formatCountValue(value)
@@ -123,7 +154,13 @@ export function ForecastChart({
           height={260}
           label={`Line chart of ${data?.metric ?? "the metric"} per month. ${series
             .map((point) => `${point.month}: ${formatValue(point.value)}`)
-            .join(", ")}.${
+            .join(", ")}${
+            emptyMonths.length > 0
+              ? `. ${emptyMonths
+                  .map((month) => `${month}: no data recorded`)
+                  .join(", ")}`
+              : ""
+          }.${
             hasProjection
               ? ` Projected ${projectedMonth} (${
                   data?.months ?? 0
@@ -160,8 +197,12 @@ export function ForecastChart({
               />
               <Tooltip
                 content={({ active, payload, label }) => {
-                  if (!active || !payload?.length) return null
-                  const point = payload[0]!.payload as (typeof points)[number]
+                  if (!active) return null
+                  const point =
+                    (payload?.[0]?.payload as
+                      (typeof points)[number] | undefined) ??
+                    points.find((entry) => entry.month === label)
+                  if (!point) return null
                   return (
                     <div className="rounded-md border border-border bg-background p-2 text-sm shadow-sm">
                       <p className="font-medium">{label}</p>
@@ -173,6 +214,11 @@ export function ForecastChart({
                       {point.recorded === null && point.projected !== null ? (
                         <p className="text-muted-foreground">
                           Projected {formatValue(point.projected)}
+                        </p>
+                      ) : null}
+                      {point.recorded === null && point.projected === null ? (
+                        <p className="text-muted-foreground">
+                          No data recorded for this month
                         </p>
                       ) : null}
                     </div>
@@ -201,7 +247,7 @@ export function ForecastChart({
                   strokeWidth={2}
                   strokeDasharray="6 4"
                   dot={{ r: 3 }}
-                  connectNulls={false}
+                  connectNulls
                   isAnimationActive={false}
                 />
               ) : null}

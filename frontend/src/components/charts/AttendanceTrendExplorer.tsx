@@ -21,6 +21,14 @@ import {
   GRID_COLOR,
   formatCountValue,
 } from "@/components/charts/chart-config"
+import { Label } from "@/components/ui/label"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   useSchoolWideAttendanceByTerm,
   type AttendanceTermSummary,
@@ -60,11 +68,52 @@ function cutoffMonth(months?: number | null): string | null {
   return `${year}-${String(month).padStart(2, "0")}`
 }
 
+const MONTH_LABELS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const
+
+/** "Jun 2026" from a "YYYY-MM" key. */
+function monthLabel(key: string): string {
+  const [year, month] = key.split("-")
+  const index = Number(month) - 1
+  return `${MONTH_LABELS[index] ?? month} ${year}`
+}
+
+/** Every calendar month key between two ISO dates, inclusive. */
+function monthsInRange(start: string, end: string): string[] {
+  const [startYear, startMonth] = start.split("-").map(Number)
+  const [endYear, endMonth] = end.split("-").map(Number)
+  if (!startYear || !startMonth || !endYear || !endMonth) return []
+  const keys: string[] = []
+  let index = startYear * 12 + (startMonth - 1)
+  const last = endYear * 12 + (endMonth - 1)
+  while (index <= last) {
+    const year = Math.floor(index / 12)
+    const month = (index % 12) + 1
+    keys.push(`${year}-${String(month).padStart(2, "0")}`)
+    index += 1
+  }
+  return keys
+}
+
 /**
  * Merge the monthly rows of the given terms into one ordered series.
  *
  * Terms do not overlap on the calendar, so summing the same month across terms
  * is safe and gives the combined Term 1 to Term 3 trend the panel asked for.
+ * Months inside a term's date range with no records are kept as zero/gap
+ * entries so the chart shows the whole term instead of only the imported month.
  */
 function monthPoints(
   terms: readonly AttendanceTermSummary[],
@@ -75,19 +124,36 @@ function monthPoints(
     { label: string; present: number; late: number; absent: number }
   >()
 
-  for (const term of terms) {
-    for (const month of term.months) {
-      if (cutoff && month.month < cutoff) continue
-      const bucket = buckets.get(month.month) ?? {
-        label: month.label,
+  const bucketFor = (key: string, label?: string) => {
+    let bucket = buckets.get(key)
+    if (!bucket) {
+      bucket = {
+        label: label ?? monthLabel(key),
         present: 0,
         late: 0,
         absent: 0,
       }
+      buckets.set(key, bucket)
+    }
+    return bucket
+  }
+
+  for (const term of terms) {
+    const rangeKeys =
+      term.start_date && term.end_date
+        ? monthsInRange(term.start_date, term.end_date)
+        : []
+    for (const key of rangeKeys) {
+      if (cutoff && key < cutoff) continue
+      bucketFor(key)
+    }
+
+    for (const month of term.months) {
+      if (cutoff && month.month < cutoff) continue
+      const bucket = bucketFor(month.month, month.label)
       bucket.present += month.present
       bucket.late += month.late
       bucket.absent += month.absent
-      buckets.set(month.month, bucket)
     }
   }
 
@@ -129,8 +195,9 @@ function summarise(points: readonly MonthPoint[]): {
  *
  * The panel's request was explicit: the graph must not stop at one summary per
  * term. The "All terms" view is the first level - Term 1 to Term 3 merged into
- * one monthly trend, narrowed by the page's 6/12/24-month range - and a term button
- * drills into that term's months.
+ * one monthly trend, narrowed by the page's 6/12/24-month range - and the term
+ * dropdown drills into that term's months. Every calendar month inside a term
+ * is plotted, even when no records were imported for it yet.
  *
  * A term with no records stays selectable and says so. A scope with one month
  * draws that month and says a trend needs more data — it never invents a flat
@@ -149,8 +216,10 @@ export function AttendanceTrendExplorer({
   const cutoff = cutoffMonth(months)
   const points = monthPoints(selected ? [selected] : terms, cutoff)
   const summary = summarise(points)
-  const allSummary = summarise(monthPoints(terms, cutoff))
-  const lowData = points.length === 1
+  const recordedMonths = points.filter(
+    (point) => point.present + point.late + point.absent > 0
+  ).length
+  const lowData = recordedMonths === 1
   const scopeLabel = selected ? selected.term_name : "All terms"
 
   return (
@@ -158,7 +227,7 @@ export function AttendanceTrendExplorer({
       title="Attendance by term and month"
       description="Monthly attendance across every term; choose a term to drill into its months."
       footer={
-        points.length > 0
+        summary.total > 0
           ? `${formatCountValue(summary.total)} records in ${scopeLabel} · Attendance rate ${percent(summary.rate)}`
           : undefined
       }
@@ -171,57 +240,30 @@ export function AttendanceTrendExplorer({
         emptyMessage="No academic terms are recorded yet."
       >
         <div className="space-y-3">
-          <div
-            className="flex flex-wrap gap-2"
-            role="group"
-            aria-label="Academic term"
-          >
-            <button
-              type="button"
-              aria-pressed={selected === null}
-              onClick={() => setPickedId("all")}
-              className={[
-                "rounded-md border px-3 py-2 text-left text-sm transition-colors",
-                selected === null
-                  ? "border-primary bg-primary/10 text-foreground"
-                  : "border-border text-muted-foreground hover:bg-muted/60",
-              ].join(" ")}
+          <div className="flex w-full max-w-xs flex-col gap-1.5">
+            <Label htmlFor="attendance-term">Academic term</Label>
+            <Select
+              value={selected?.term_id ?? "all"}
+              onValueChange={setPickedId}
             >
-              <span className="block font-medium">All terms</span>
-              <span className="block text-xs">
-                {formatCountValue(allSummary.total)} records ·{" "}
-                {percent(allSummary.rate)}
-              </span>
-            </button>
-            {terms.map((term) => {
-              const termSummary = summarise(monthPoints([term], cutoff))
-              const isSelected = term.term_id === selected?.term_id
-              return (
-                <button
-                  key={term.term_id}
-                  type="button"
-                  aria-pressed={isSelected}
-                  onClick={() => setPickedId(term.term_id)}
-                  className={[
-                    "rounded-md border px-3 py-2 text-left text-sm transition-colors",
-                    isSelected
-                      ? "border-primary bg-primary/10 text-foreground"
-                      : "border-border text-muted-foreground hover:bg-muted/60",
-                  ].join(" ")}
-                >
-                  <span className="block font-medium">
+              <SelectTrigger
+                id="attendance-term"
+                className="h-10 w-full bg-background"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All terms</SelectItem>
+                {terms.map((term) => (
+                  <SelectItem key={term.term_id} value={term.term_id}>
                     {term.term_name} ({term.academic_year})
-                  </span>
-                  <span className="block text-xs">
-                    {formatCountValue(termSummary.total)} records ·{" "}
-                    {percent(termSummary.rate)}
-                  </span>
-                </button>
-              )
-            })}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
 
-          {points.length === 0 ? (
+          {summary.total === 0 ? (
             <ChartEmptyState
               message={
                 selected

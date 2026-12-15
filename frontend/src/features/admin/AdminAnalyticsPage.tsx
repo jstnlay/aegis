@@ -19,6 +19,13 @@ import {
 } from "@/components/ui/card"
 import { MetricCard } from "@/components/ui/metric-card"
 import { SearchableSelect } from "@/components/ui/searchable-select"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Tabs } from "@/components/ui/tabs"
 import { ChartState } from "@/components/charts/ChartCard"
 import { ForecastChart } from "@/components/charts/ForecastChart"
@@ -39,6 +46,7 @@ import {
   useSections,
   type ForecastMetric,
 } from "@/features/admin/api"
+import { useTermFilter } from "@/features/terms/TermFilter"
 import { formatCount, formatPercent } from "@/lib/metric-format"
 
 /**
@@ -142,6 +150,8 @@ export function AdminAnalyticsPage() {
   )
   const riskQuery = useRiskDistribution()
   const metric = METRIC_BY_TAB[tab]
+  const { terms, termId } = useTermFilter()
+  const selectedTerm = terms.find((term) => term.id === termId) ?? null
   const forecastQuery = useForecast(metric, months)
 
   const academicsContent = (
@@ -193,20 +203,26 @@ export function AdminAnalyticsPage() {
   const descriptiveContent = (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end gap-3">
-        <div className="flex min-w-48 flex-col gap-2">
+        <div className="flex w-full max-w-56 flex-col gap-2">
           <Label htmlFor="admin-academic-range">Trend range</Label>
-          <select
-            id="admin-academic-range"
-            value={academicMonths}
-            onChange={(event) => setAcademicMonths(Number(event.target.value))}
-            className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+          <Select
+            value={String(academicMonths)}
+            onValueChange={(value) => setAcademicMonths(Number(value))}
           >
-            {ACADEMIC_RANGES.map((range) => (
-              <option key={range.value} value={range.value}>
-                {range.label}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              id="admin-academic-range"
+              className="h-10 w-full bg-background"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {ACADEMIC_RANGES.map((range) => (
+                <SelectItem key={range.value} value={String(range.value)}>
+                  {range.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
         <p className="max-w-prose text-xs text-muted-foreground">
           Applies to the academic, subject, section and attendance charts. Every
@@ -243,20 +259,26 @@ export function AdminAnalyticsPage() {
               </CardDescription>
             </div>
             <div className="flex shrink-0 flex-wrap items-end gap-3">
-              <div className="flex min-w-32 flex-col gap-2">
+              <div className="flex w-full max-w-36 flex-col gap-2">
                 <Label htmlFor="admin-forecast-range">Forecast range</Label>
-                <select
-                  id="admin-forecast-range"
-                  value={months}
-                  onChange={(event) => setMonths(Number(event.target.value))}
-                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                <Select
+                  value={String(months)}
+                  onValueChange={(value) => setMonths(Number(value))}
                 >
-                  {FORECAST_RANGES.map((range) => (
-                    <option key={range} value={range}>
-                      {range} month{range === 1 ? "" : "s"}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger
+                    id="admin-forecast-range"
+                    className="h-10 w-full bg-background"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FORECAST_RANGES.map((range) => (
+                      <SelectItem key={range} value={String(range)}>
+                        {range} month{range === 1 ? "" : "s"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <Button
                 type="button"
@@ -342,6 +364,8 @@ export function AdminAnalyticsPage() {
                 // This branch only renders after the query succeeded; a later
                 // refetch failure flips the branch above to its error note.
                 error={null}
+                termStart={selectedTerm?.start_date}
+                termEnd={selectedTerm?.end_date}
               />
             </>
           )}

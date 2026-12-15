@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { AttendanceTrendExplorer } from "./AttendanceTrendExplorer"
@@ -79,6 +79,13 @@ function chartLabel(): string {
   return screen.getByRole("img").getAttribute("aria-label") ?? ""
 }
 
+async function pickTerm(name: RegExp) {
+  const trigger = screen.getByRole("combobox", { name: "Academic term" })
+  await waitFor(() => expect(trigger).toBeEnabled())
+  fireEvent.keyDown(trigger, { key: "ArrowDown" })
+  fireEvent.click(await screen.findByRole("option", { name }))
+}
+
 describe("AttendanceTrendExplorer", () => {
   afterEach(() => {
     vi.useRealTimers()
@@ -87,31 +94,32 @@ describe("AttendanceTrendExplorer", () => {
   it("opens on all terms and merges Term 1 and Term 2 months", () => {
     render(<AttendanceTrendExplorer />)
 
-    expect(screen.getByRole("button", { name: /All terms/ })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    )
+    expect(
+      screen.getByRole("combobox", { name: "Academic term" })
+    ).toHaveTextContent("All terms")
     const label = chartLabel()
     expect(label).toContain("Jun 2026")
     expect(label).toContain("Jul 2026")
     expect(label).toContain("Oct 2026")
   })
 
-  it("drills into one term when the reader clicks it", () => {
+  it("drills into one term and plots every month in its range", async () => {
     render(<AttendanceTrendExplorer />)
 
-    fireEvent.click(screen.getByRole("button", { name: /Term 1/ }))
+    await pickTerm(/^Term 1/)
 
     const label = chartLabel()
     expect(label).toContain("Jun 2026")
     expect(label).toContain("Jul 2026")
+    expect(label).toContain("Aug 2026")
+    expect(label).toContain("Sep 2026")
     expect(label).not.toContain("Oct 2026")
   })
 
-  it("says a one-month term cannot show a trend", () => {
+  it("says a one-month term cannot show a trend", async () => {
     render(<AttendanceTrendExplorer />)
 
-    fireEvent.click(screen.getByRole("button", { name: /Term 2/ }))
+    await pickTerm(/^Term 2/)
 
     expect(
       screen.getByText(/Only one month is recorded for this term/i)
