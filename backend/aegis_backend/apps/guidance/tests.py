@@ -23,13 +23,17 @@ from apps.accounts.models import (
     StudentProfile,
 )
 from apps.academics.models import (
+    AcademicTerm,
     AcademicYear,
     Enrollment,
+    Grade,
     GradeLevel,
+    GradingPeriod,
     Section,
     Subject,
     SubjectAssignment,
 )
+from apps.attendance.models import AttendanceRecord
 from apps.guidance.models import (
     BehavioralNote,
     ConsultationRecord,
@@ -2162,3 +2166,224 @@ class GuidanceStudentDirectoryTest(GuidanceTestBase):
         response = self.client.get("/api/v1/guidance/students/")
 
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+
+class GuidanceInterventionStrategiesTest(GuidanceTestBase):
+    """The guidance-facing recommendation list built from recorded patterns."""
+
+    URL = "/api/v1/guidance/intervention-strategies/"
+
+    def setUp(self):
+        super().setUp()
+        self.client = APIClient()
+        self.client.force_authenticate(self.guidance_user)
+
+    def _make_student(self, code, first="Test", last="Student"):
+        user = User.objects.create_user(
+            email=f"{code.lower()}@test.com",
+            password="pass12345",
+            first_name=first,
+            last_name=last,
+            role="student",
+        )
+        profile = StudentProfile.objects.create(
+            user=user,
+            student_id=code,
+            enrollment_date="2025-06-01",
+            section=self.section_a,
+            grade_level=self.g7,
+        )
+        Enrollment.objects.create(
+            student=profile,
+            section=self.section_a,
+            academic_year=self.ay,
+            date_enrolled="2025-06-01",
+        )
+        return profile
+
+    def _recommendations(self, **params):
+        response = self.client.get(self.URL, params)
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        return response.data
+
+    def test_guidance_gets_patterns_and_strategies_without_writing(self):
+        before = (
+            RiskAlert.objects.count(),
+            Intervention.objects.count(),
+            BehavioralNote.objects.count(),
+        )
+
+        payload = self._recommendations()
+
+        rows = {row["student_id"]: row for row in payload["recommendations"]}
+        self.assertEqual(
+            set(rows), {"STU-GR-001", "STU-GR-002"}
+        )
+        row = rows["STU-GR-001"]
+        self.assertEqual(row["id"], str(self.student_profile.id))
+        self.assertEqual(row["name"], "Stu Dent")
+        self.assertEqual(row["section"], "Einstein")
+        self.assertEqual(row["grade_level"], "Grade 7")
+        self.assertEqual(row["priority"], "moderate")
+        self.assertEqual(
+            {pattern["kind"] for pattern in row["patterns"]},
+            {"risk", "behavior"},
+        )
+        titles = [strategy["title"] for strategy in row["strategies"]]
+        self.assertIn("Same-week check-in and family contact", titles)
+        self.assertIn(
+            "Classroom check-in/check-out and a behavior contract", titles
+        )
+        self.assertIn("Review the existing active intervention first", titles)
+        self.assertEqual(
+            before,
+            (
+                RiskAlert.objects.count(),
+                Intervention.objects.count(),
+                BehavioralNote.objects.count(),
+            ),
+        )
+
+    def test_other_roles_cannot_read_recommendations(self):
+        for user in (
+            self.faculty_user,
+            self.student_user,
+            self.parent_user,
+            self.admin_user,
+        ):
+            self.client.force_authenticate(user)
+            response = self.client.get(self.URL)
+            self.assertEqual(
+                response.status_code,
+                status.HTTP_403_FORBIDDEN,
+                user.role,
+            )
+
+    def test_post_is_not_allowed(self):
+        response = self.client.post(self.URL, {})
+        self.assertEqual(
+            response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED
+        )
+
+    def test_attendance_alone_is_not_a_recommendation(self):
+        student = self._make_student("STU-GR-003")
+        AttendanceRecord.objects.create(
+            student=student,
+            section=self.section_a,
+            date=self.today,
+            status="absent",
+            recorded_by=self.faculty_profile,
+        )
+
+        rows = {
+            row["student_id"] for row in self._recommendations()["recommendations"]
+        }
+
+        self.assertNotIn("STU-GR-003", rows)
+
+    def test_attendance_supports_a_student_flagged_another_way(self):
+        AttendanceRecord.objects.create(
+            student=self.student_profile,
+            section=self.section_a,
+            date=self.today,
+            status="late",
+            recorded_by=self.faculty_profile,
+        )
+
+        rows = {
+            row["student_id"]: row
+            for row in self._recommendations()["recommendations"]
+        }
+
+        row = rows["STU-GR-001"]
+        kinds = {pattern["kind"] for pattern in row["patterns"]}
+        self.assertIn("attendance", kinds)
+        titles = [strategy["title"] for strategy in row["strategies"]]
+        self.assertIn("Attendance monitoring", titles)
+
+    def test_a_low_alert_alone_is_not_listed(self):
+        student = self._make_student("STU-GR-004")
+        RiskAlert.objects.create(
+            student=student,
+            risk_level="low",
+            risk_factors=[],
+            source="manual",
+            status="active",
+            generated_at=timezone.now(),
+        )
+
+        rows = {
+            row["student_id"] for row in self._recommendations()["recommendations"]
+        }
+
+        self.assertNotIn("STU-GR-004", rows)
+
+    def test_a_failing_finalized_grade_is_recommended_and_marks_high_priority(self):
+        student = self._make_student("STU-GR-005", first="Grace", last="Hopper")
+        period = GradingPeriod.objects.create(
+            academic_year=self.ay,
+            name="1st Quarter",
+            order=1,
+            start_date="2025-06-01",
+            end_date="2025-08-31",
+        )
+        Grade.objects.create(
+            student=student,
+            subject_assignment=self.sa_math,
+            grading_period=period,
+            score=60,
+            status="finalized",
+            encoded_by=self.faculty_profile,
+        )
+
+        rows = self._recommendations()["recommendations"]
+        row = next(row for row in rows if row["student_id"] == "STU-GR-005")
+
+        self.assertEqual(row["priority"], "high")
+        academic = next(
+            pattern for pattern in row["patterns"] if pattern["kind"] == "academic"
+        )
+        self.assertEqual(academic["subjects"], ["Mathematics"])
+        self.assertEqual(rows[0]["student_id"], "STU-GR-005")
+
+    def test_a_high_alert_ranks_above_a_moderate_one(self):
+        student = self._make_student("STU-GR-006", first="Alan", last="Turing")
+        RiskAlert.objects.create(
+            student=student,
+            risk_level="high",
+            risk_factors=[],
+            source="manual",
+            status="active",
+            generated_at=timezone.now(),
+        )
+
+        rows = self._recommendations()["recommendations"]
+
+        self.assertEqual(rows[0]["student_id"], "STU-GR-006")
+        self.assertEqual(rows[0]["priority"], "high")
+
+    def test_term_filter_scopes_and_echoes_the_term(self):
+        past_term = AcademicTerm.objects.create(
+            name="Past Term",
+            academic_year="2024-2025",
+            start_date=self.today - timedelta(days=365),
+            end_date=self.today - timedelta(days=300),
+        )
+
+        payload = self._recommendations(term_id=str(past_term.id))
+
+        self.assertEqual(payload["term"], "Past Term")
+        # The behavioral incident is outside the past term, so student 2 has no
+        # substantive pattern in scope. The untagged open alert still applies.
+        rows = {row["student_id"]: row for row in payload["recommendations"]}
+        self.assertEqual(set(rows), {"STU-GR-001"})
+        self.assertNotIn(
+            "behavior", {pattern["kind"] for pattern in rows["STU-GR-001"]["patterns"]}
+        )
+
+    def test_invalid_or_unknown_term_is_rejected(self):
+        for raw in ("not-a-uuid", "00000000-0000-0000-0000-000000000000"):
+            response = self.client.get(self.URL, {"term_id": raw})
+            self.assertEqual(
+                response.status_code, status.HTTP_400_BAD_REQUEST, raw
+            )

@@ -40,6 +40,7 @@ describe("role navigation configuration", () => {
       // PH11.8
       "risk-alerts",
       "consultations",
+      "intervention-strategies",
       "interventions",
       "students",
       "assessments",
@@ -191,6 +192,7 @@ describe("role navigation configuration", () => {
     const guidance = getNavItemsForRole("guidance").map((i) => i.route)
     expect(guidance).toContain("risk-alerts")
     expect(guidance).toContain("consultations")
+    expect(guidance).toContain("intervention-strategies")
     expect(guidance).toContain("interventions")
     expect(guidance).toContain("students")
     // The header owns account settings, so no tree carries a second entry.
@@ -249,6 +251,7 @@ describe("role navigation configuration", () => {
     for (const route of [
       "risk-alerts",
       "consultations",
+      "intervention-strategies",
       "interventions",
       "students",
       "assessments",
@@ -271,6 +274,7 @@ describe("role navigation configuration", () => {
       for (const route of [
         "risk-alerts",
         "consultations",
+        "intervention-strategies",
         "interventions",
         "students",
         "guidance/flags",

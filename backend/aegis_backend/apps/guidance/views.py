@@ -11,6 +11,8 @@ Intervention: Guidance CRUD with nested steps and notes.
 GuidanceReportView: JSON report for a specific student.
 """
 
+from uuid import UUID
+
 from django.db.models import Count
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -35,6 +37,7 @@ from .models import (
     ProgressNote,
     RiskAlert,
 )
+from .intervention_strategies import intervention_recommendations
 from .student_directory import student_directory
 from .serializers import (
     BehavioralNoteSerializer,
@@ -1221,3 +1224,36 @@ class GuidanceStudentDirectoryView(APIView):
 
     def get(self, request):
         return Response({"students": student_directory(request.user)})
+
+
+class GuidanceInterventionStrategiesView(APIView):
+    """
+    GET /api/v1/guidance/intervention-strategies/ - ranked strategy advice.
+
+    Deterministic recommendations from recorded risk, academic, attendance and
+    behavioral patterns. Optional ``term_id`` scopes the reads to one term;
+    omitting it reads every recorded term. Read-only: no strategy is saved.
+    """
+
+    permission_classes = [IsGuidanceUser]
+
+    def get(self, request):
+        term = None
+        raw_term = request.query_params.get("term_id")
+        if raw_term:
+            from apps.academics.models import AcademicTerm
+
+            try:
+                term_pk = UUID(str(raw_term))
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "Invalid term filter."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            term = AcademicTerm.objects.filter(pk=term_pk).first()
+            if term is None:
+                return Response(
+                    {"detail": "Unknown term."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(intervention_recommendations(term=term))

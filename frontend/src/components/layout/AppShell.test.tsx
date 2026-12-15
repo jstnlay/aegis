@@ -241,6 +241,7 @@ describe("role-aware sidebar", () => {
     for (const label of [
       "Risk Alerts",
       "Consultations",
+      "Intervention Strategies",
       "Interventions",
       "Students",
       "Assessments",
@@ -300,6 +301,7 @@ describe("role-aware sidebar", () => {
     for (const label of [
       "Risk Alerts",
       "Consultations",
+      "Intervention Strategies",
       "Interventions",
       "Students",
     ]) {

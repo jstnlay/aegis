@@ -10,6 +10,7 @@ from rest_framework.routers import DefaultRouter
 
 from ..views import (
     BehavioralNoteViewSet,
+    GuidanceInterventionStrategiesView,
     GuidanceStudentDirectoryView,
     ConsultationRecordViewSet,
     GuidanceReportView,
@@ -34,6 +35,11 @@ urlpatterns = [
         "students/",
         GuidanceStudentDirectoryView.as_view(),
         name="guidance-student-directory",
+    ),
+    path(
+        "intervention-strategies/",
+        GuidanceInterventionStrategiesView.as_view(),
+        name="guidance-intervention-strategies",
     ),
     path(
         "reports/student/<uuid:student_id>/",

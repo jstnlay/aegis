@@ -116,6 +116,10 @@ const ConsultationsPage = lazyPage(
   () => import("@/features/guidance/ConsultationsPage"),
   "ConsultationsPage"
 )
+const InterventionStrategiesPage = lazyPage(
+  () => import("@/features/guidance/InterventionStrategiesPage"),
+  "InterventionStrategiesPage"
+)
 const InterventionsPage = lazyPage(
   () => import("@/features/guidance/InterventionsPage"),
   "InterventionsPage"
@@ -536,6 +540,14 @@ export const appRoutes: RouteObject[] = [
             element: (
               <RequireRole allowedRoles={["guidance"]}>
                 <ConsultationsPage />
+              </RequireRole>
+            ),
+          },
+          {
+            path: "intervention-strategies",
+            element: (
+              <RequireRole allowedRoles={["guidance"]}>
+                <InterventionStrategiesPage />
               </RequireRole>
             ),
           },

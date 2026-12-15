@@ -354,6 +354,10 @@ describe("PH11.8 guidance routes", () => {
       marker: /transitions each alert currently allows/i,
     },
     { path: "/app/consultations", marker: /only your own consultations/i },
+    {
+      path: "/app/intervention-strategies",
+      marker: /Deterministic strategies from each student/i,
+    },
     { path: "/app/interventions", marker: /only plans assigned to you/i },
     {
       path: "/app/students",
@@ -404,6 +408,10 @@ describe("PH11.8 guidance routes", () => {
   }> = [
     { path: "/app/risk-alerts", marker: /transitions each alert/i },
     { path: "/app/consultations", marker: /only your own consultations/i },
+    {
+      path: "/app/intervention-strategies",
+      marker: /Deterministic strategies from each student/i,
+    },
     { path: "/app/interventions", marker: /only plans assigned to you/i },
     {
       path: "/app/students",

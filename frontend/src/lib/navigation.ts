@@ -7,6 +7,7 @@ import {
   ClipboardList,
   FileText,
   LayoutDashboard,
+  Lightbulb,
   MessageSquare,
   Megaphone,
   Settings,
@@ -521,6 +522,14 @@ const CONSULTATIONS: NavItem = {
   status: "available",
 }
 
+const INTERVENTION_STRATEGIES: NavItem = {
+  route: "intervention-strategies",
+  label: "Intervention Strategies",
+  icon: Lightbulb,
+  allowedRoles: ["guidance"],
+  status: "available",
+}
+
 const INTERVENTIONS: NavItem = {
   route: "interventions",
   label: "Interventions",
@@ -701,6 +710,7 @@ const GUIDANCE_NAVIGATION: readonly NavGroup[] = [
     items: [
       RISK_ALERTS,
       CONSULTATIONS,
+      INTERVENTION_STRATEGIES,
       INTERVENTIONS,
       STUDENTS,
       GUIDANCE_CHAT_FLAGS,

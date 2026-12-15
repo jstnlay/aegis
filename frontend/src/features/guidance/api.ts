@@ -2070,3 +2070,71 @@ export function filterGuidanceStudents(
     )
   })
 }
+
+/* -------------------------------------------------------------------------- */
+/* Intervention strategy recommendations                                      */
+/* -------------------------------------------------------------------------- */
+
+/** How urgently a recommendation asks for counselor attention. */
+export type InterventionPriority = "high" | "moderate" | "monitor"
+
+/** One recorded pattern behind a recommendation. */
+export interface StrategyPattern {
+  kind: "risk" | "academic" | "attendance" | "behavior"
+  detail: string
+  level?: RiskLevel
+  days_open?: number
+  subjects?: string[]
+  failing?: string[]
+  absences?: number
+  lates?: number
+  recorded_days?: number
+  warnings?: number
+  incidents?: number
+}
+
+/** One fixed strategy suggested by the deterministic engine. */
+export interface StrategyRecommendationItem {
+  title: string
+  reason: string
+  pattern: string
+  source: "deterministic"
+}
+
+/** One student's ranked recommendation row. */
+export interface StudentStrategyRecommendation {
+  /** `StudentProfile` UUID. */
+  id: string
+  student_id: string
+  name: string
+  section: string | null
+  grade_level: string | null
+  priority: InterventionPriority
+  patterns: StrategyPattern[]
+  strategies: StrategyRecommendationItem[]
+}
+
+export interface InterventionStrategiesResponse {
+  term: string | null
+  recommendations: StudentStrategyRecommendation[]
+}
+
+/**
+ * `GET /guidance/intervention-strategies/` for the signed-in counselor.
+ *
+ * `termId` scopes the patterns to one term; `null` reads every term. The
+ * endpoint returns only students with a substantive recorded need and never
+ * writes an intervention plan.
+ */
+export function useInterventionStrategies(termId: string | null) {
+  return useQuery<InterventionStrategiesResponse, Error>({
+    queryKey: [...GUIDANCE_KEY, "intervention-strategies", termId],
+    queryFn: async () => {
+      const { data } = await apiClient.get<InterventionStrategiesResponse>(
+        "/guidance/intervention-strategies/",
+        termId ? { params: { term_id: termId } } : undefined
+      )
+      return data
+    },
+  })
+}
