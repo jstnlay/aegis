@@ -6,6 +6,7 @@ import {
   within,
 } from "@testing-library/react"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { MemoryRouter } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { Intervention, RiskAlert } from "@/features/guidance/api"
@@ -184,14 +185,16 @@ const enrollments = [
   },
 ]
 
-function renderPage() {
+function renderPage(initialEntry = "/app/interventions") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   return render(
-    <QueryClientProvider client={client}>
-      <InterventionsPage />
-    </QueryClientProvider>
+    <MemoryRouter initialEntries={[initialEntry]}>
+      <QueryClientProvider client={client}>
+        <InterventionsPage />
+      </QueryClientProvider>
+    </MemoryRouter>
   )
 }
 
@@ -373,6 +376,18 @@ describe("InterventionsPage", () => {
     const payload = mockedPost.mock.calls[0]?.[1] as Record<string, unknown>
     expect(payload).not.toHaveProperty("assigned_counselor")
     expect(payload).not.toHaveProperty("status")
+  })
+
+  it("opens a prefilled plan from a student link", async () => {
+    renderPage("/app/interventions?student=sp-1")
+
+    const dialog = await screen.findByRole("dialog")
+    const studentSelect = within(dialog).getByRole("combobox", {
+      name: /student/i,
+    })
+    await waitFor(() =>
+      expect(studentSelect).toHaveTextContent("Ana Reyes")
+    )
   })
 
   it("offers only the selected student's risk alerts", async () => {

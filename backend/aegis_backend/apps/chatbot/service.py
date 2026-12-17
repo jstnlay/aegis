@@ -1150,13 +1150,21 @@ def _deterministic_reply(user, intent: ChatIntent, entities, context, data=None)
                     "plan, or tell me another student."
                 )
             numbered = "\n".join(
-                f"{index}. {strategy['title']} — {strategy['reason']}"
+                f"{index}. {strategy['title']}"
+                + (
+                    f" ({strategy['owner']} · {strategy['timeframe']})"
+                    if strategy.get("owner") and strategy.get("timeframe")
+                    else ""
+                )
+                + f" — {strategy['reason']}"
                 for index, strategy in enumerate(strategies, start=1)
             )
+            goal = plan.get("goal")
+            goal_line = f" Goal: {goal}" if goal else ""
             return (
-                f"For {name}, the patterns are: {_join_details(patterns)}. "
-                f"Consider:\n{numbered}\nNothing is saved: create the plan in "
-                "Guidance > Interventions if it fits."
+                f"For {name}, the patterns are: {_join_details(patterns)}."
+                f"{goal_line} Consider:\n{numbered}\nNothing is saved: create "
+                "the plan in Guidance > Interventions if it fits."
             )
         if data.get("intervention_ambiguous"):
             return (

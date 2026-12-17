@@ -195,14 +195,19 @@ describe("ChatbotPanel", () => {
         urgency: "normal",
         data: {
           intervention_recommendations: {
-            student: { name: "Ana Reyes", student_id: "S001" },
+            student: { id: "sp-1", name: "Ana Reyes", student_id: "S001" },
             term: "First Term",
+            goal:
+              "Support the student to address the high risk alert; improve attendance.",
             patterns: [{ kind: "risk", detail: "high alert open 2 day(s)" }],
             strategies: [
               {
                 title: "Same-week check-in and family contact",
                 reason: "an open risk alert",
                 source: "deterministic",
+                order: 1,
+                owner: "Guidance counselor",
+                timeframe: "Within 7 days",
               },
             ],
           },
@@ -218,12 +223,29 @@ describe("ChatbotPanel", () => {
       await screen.findByText("Intervention plan for Ana Reyes")
     ).toBeInTheDocument()
     expect(
+      screen.getByText(/address the high risk alert; improve attendance/)
+    ).toBeInTheDocument()
+    expect(
       screen.getAllByText(/high alert open 2 day\(s\)/).length
     ).toBeGreaterThan(0)
     expect(
       screen.getByText("Same-week check-in and family contact")
     ).toBeInTheDocument()
     expect(screen.getByText(/an open risk alert/)).toBeInTheDocument()
+    expect(
+      screen.getByText("Guidance counselor · Within 7 days")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole("link", {
+        name: /Same-week check-in and family contact/,
+      })
+    ).toHaveAttribute("href", "/app/interventions?student=sp-1")
+    expect(
+      screen.getByRole("link", { name: "View student profile" })
+    ).toHaveAttribute("href", "/app/students/sp-1")
+    expect(
+      screen.getByRole("link", { name: "Open intervention plan" })
+    ).toHaveAttribute("href", "/app/interventions?student=sp-1")
   })
 
   it("shows the attendance counts the server actually sends", async () => {

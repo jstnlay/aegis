@@ -2225,6 +2225,15 @@ class GuidanceInterventionStrategiesTest(GuidanceTestBase):
         self.assertEqual(row["section"], "Einstein")
         self.assertEqual(row["grade_level"], "Grade 7")
         self.assertEqual(row["priority"], "moderate")
+        self.assertEqual(row["review_in_days"], 14)
+        self.assertIn("address the moderate risk alert", row["goal"])
+        self.assertTrue(
+            all(
+                {"order", "owner", "timeframe"}.issubset(strategy)
+                for strategy in row["strategies"]
+            )
+        )
+        self.assertEqual(row["strategies"][0]["order"], 1)
         self.assertEqual(
             {pattern["kind"] for pattern in row["patterns"]},
             {"risk", "behavior"},
@@ -2235,6 +2244,10 @@ class GuidanceInterventionStrategiesTest(GuidanceTestBase):
             "Classroom check-in/check-out and a behavior contract", titles
         )
         self.assertIn("Review the existing active intervention first", titles)
+        for strategy in row["strategies"]:
+            if strategy["title"].startswith("Review the existing"):
+                self.assertEqual(strategy["owner"], "Assigned counselor")
+                self.assertEqual(strategy["timeframe"], "Before next review")
         self.assertEqual(
             before,
             (
@@ -2345,6 +2358,8 @@ class GuidanceInterventionStrategiesTest(GuidanceTestBase):
         )
         self.assertEqual(academic["subjects"], ["Mathematics"])
         self.assertEqual(rows[0]["student_id"], "STU-GR-005")
+        self.assertEqual(rows[0]["review_in_days"], 7)
+        self.assertIn("raise grades in Mathematics", row["goal"])
 
     def test_a_high_alert_ranks_above_a_moderate_one(self):
         student = self._make_student("STU-GR-006", first="Alan", last="Turing")

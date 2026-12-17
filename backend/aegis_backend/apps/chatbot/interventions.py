@@ -30,6 +30,90 @@ _RISK_RANK = {"high": 2, "moderate": 1, "low": 0}
 #: A student number or a word: used to look for an exact student id first.
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-]{2,}")
 
+#: Suggested owner and timeframe for each fixed strategy title prefix. These
+#: are plan logistics, not new advice; the strategy table stays the source of
+#: truth for what the school recommends.
+_STEP_LOGISTICS = (
+    (
+        "Same-week check-in and family contact",
+        ("Guidance counselor", "Within 7 days"),
+    ),
+    (
+        "Attendance monitoring",
+        ("Guidance counselor and adviser", "Weekly for 4 weeks"),
+    ),
+    (
+        "Subject-teacher referral",
+        ("Subject teacher and adviser", "Within 2 weeks"),
+    ),
+    (
+        "Tutoring or a study-skills plan",
+        ("Adviser and guardian", "Weekly for 4 weeks"),
+    ),
+    (
+        "Classroom check-in/check-out and a behavior contract",
+        ("Adviser and guardian", "Within 7 days"),
+    ),
+    ("Counselor follow-up", ("Guidance counselor", "Within 14 days")),
+    (
+        "Review the existing active intervention first",
+        ("Assigned counselor", "Before next review"),
+    ),
+)
+
+
+def _plan_goal(patterns: list[dict[str, Any]]) -> str:
+    """One student-specific goal sentence built only from recorded patterns."""
+    by_kind = {pattern["kind"]: pattern for pattern in patterns}
+    parts: list[str] = []
+
+    risk = by_kind.get("risk")
+    if risk:
+        level = risk.get("level") or "open"
+        parts.append(f"address the {level} risk alert")
+
+    academic = by_kind.get("academic")
+    if academic:
+        subjects = [name for name in academic.get("subjects", []) if name]
+        shown = subjects[:3]
+        if shown:
+            suffix = " and others" if len(subjects) > len(shown) else ""
+            parts.append(f"raise grades in {', '.join(shown)}{suffix}")
+        else:
+            parts.append("raise weak subject grades")
+
+    if "attendance" in by_kind:
+        parts.append("improve attendance")
+    if "behavior" in by_kind:
+        parts.append("reduce behavioral warnings or incidents")
+
+    if not parts:
+        return "Review the active intervention and update its next steps."
+    return "Support the student to " + "; ".join(parts) + "."
+
+
+def _plan_steps(
+    strategies: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Add display order, owner and timeframe to each fixed strategy."""
+    steps = []
+    for order, strategy in enumerate(strategies, start=1):
+        owner, timeframe = "Guidance counselor", "Within 14 days"
+        title = strategy.get("title", "")
+        for prefix, logistics in _STEP_LOGISTICS:
+            if title.startswith(prefix):
+                owner, timeframe = logistics
+                break
+        steps.append(
+            {
+                **strategy,
+                "order": order,
+                "owner": owner,
+                "timeframe": timeframe,
+            }
+        )
+    return steps
+
 
 def student_intervention_plan(student, term=None, today=None) -> dict[str, Any]:
     """
@@ -51,12 +135,14 @@ def student_intervention_plan(student, term=None, today=None) -> dict[str, Any]:
 
     return {
         "student": {
+            "id": str(student.id),
             "name": student.user.get_full_name(),
             "student_id": student.student_id,
         },
         "term": term.name if term is not None else None,
+        "goal": _plan_goal(patterns),
         "patterns": patterns,
-        "strategies": _strategies_for(patterns, active),
+        "strategies": _plan_steps(_strategies_for(patterns, active)),
     }
 
 

@@ -148,12 +148,18 @@ export interface InterventionStrategy {
   reason: string
   source?: string
   pattern?: string
+  order?: number
+  owner?: string
+  timeframe?: string
 }
 
 /** The deterministic intervention plan for one student. */
 export interface InterventionRecommendations {
-  student?: { name?: string; student_id?: string }
+  /** `StudentProfile` UUID and display identity. */
+  student?: { id?: string; name?: string; student_id?: string }
   term?: string | null
+  /** One goal built from the recorded patterns. */
+  goal?: string
   patterns?: InterventionPattern[]
   strategies?: InterventionStrategy[]
   [key: string]: unknown

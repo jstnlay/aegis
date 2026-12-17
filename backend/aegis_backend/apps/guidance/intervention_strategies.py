@@ -38,6 +38,7 @@ _WEAK_GRADE_CEILING = max(WEAK_SUBJECT_THRESHOLD, PASSING_GRADE)
 
 _RISK_SCORE = {"high": 30, "moderate": 20, "low": 0}
 _PRIORITY_WEIGHT = {"high": 3, "moderate": 2, "monitor": 1}
+_REVIEW_DAYS = {"high": 7, "moderate": 14, "monitor": 21}
 
 
 def _scoped_notes(notes, term):
@@ -178,6 +179,8 @@ def intervention_recommendations(term=None) -> dict[str, Any]:
                     student.grade_level.name if student.grade_level else None
                 ),
                 "priority": priority,
+                "goal": plan["goal"],
+                "review_in_days": _REVIEW_DAYS[priority],
                 "patterns": patterns,
                 "strategies": strategies,
                 "_score": _urgency(by_kind, priority),

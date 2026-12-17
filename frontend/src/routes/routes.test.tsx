@@ -356,7 +356,7 @@ describe("PH11.8 guidance routes", () => {
     { path: "/app/consultations", marker: /only your own consultations/i },
     {
       path: "/app/intervention-strategies",
-      marker: /Deterministic strategies from each student/i,
+      marker: /proposed intervention plan for each student/i,
     },
     { path: "/app/interventions", marker: /only plans assigned to you/i },
     {
@@ -410,7 +410,7 @@ describe("PH11.8 guidance routes", () => {
     { path: "/app/consultations", marker: /only your own consultations/i },
     {
       path: "/app/intervention-strategies",
-      marker: /Deterministic strategies from each student/i,
+      marker: /proposed intervention plan for each student/i,
     },
     { path: "/app/interventions", marker: /only plans assigned to you/i },
     {

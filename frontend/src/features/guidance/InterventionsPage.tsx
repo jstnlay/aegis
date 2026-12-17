@@ -1,5 +1,6 @@
 import { ClipboardList } from "lucide-react"
 import { useMemo, useState, type FormEvent } from "react"
+import { useSearchParams } from "react-router-dom"
 
 import { EmptyState, ErrorNote } from "@/components/feedback/Feedback"
 import { Badge } from "@/components/ui/badge"
@@ -167,13 +168,18 @@ function StatusFilterChips({
  * The optional `risk_alert` link is drawn from the student's own alerts rather
  * than a free UUID, which keeps the FK honest about what it points at.
  */
-function NewInterventionDialog() {
+function NewInterventionDialog({
+  initialStudentId,
+}: {
+  /** Prefill and open the form when linked from an intervention-strategy plan. */
+  initialStudentId?: string
+}) {
   const rosterQuery = useStudentRoster()
   const alertsQuery = useRiskAlerts()
   const create = useCreateIntervention()
 
-  const [open, setOpen] = useState(false)
-  const [studentId, setStudentId] = useState("")
+  const [open, setOpen] = useState(Boolean(initialStudentId))
+  const [studentId, setStudentId] = useState(initialStudentId ?? "")
   const [planStartDate, setPlanStartDate] = useState("")
   const [targetReviewDate, setTargetReviewDate] = useState("")
   const [riskAlertId, setRiskAlertId] = useState<string>(NO_RISK_ALERT)
@@ -876,6 +882,8 @@ const PAGE_SIZE = 25
 const PAGE_SIZE_OPTIONS = [25, 50, 100] as const
 
 export function InterventionsPage() {
+  const [searchParams] = useSearchParams()
+  const initialStudentId = searchParams.get("student") ?? undefined
   const interventionsQuery = useInterventions()
   const rosterQuery = useStudentRoster()
 
@@ -1013,7 +1021,10 @@ export function InterventionsPage() {
                 Showing {visible.length} of {interventions.length}.
               </CardDescription>
             </div>
-            <NewInterventionDialog />
+            <NewInterventionDialog
+              key={initialStudentId ?? "new"}
+              initialStudentId={initialStudentId}
+            />
           </div>
         </CardHeader>
 

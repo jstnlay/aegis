@@ -1043,10 +1043,21 @@ class ChatbotInterventionStrategyTest(ChatbotAPIBase):
         self.assertEqual(resp.data["intent"], "ask_intervention_strategy")
         plan = resp.data["data"]["intervention_recommendations"]
         self.assertEqual(plan["student"]["student_id"], "CHAT001")
+        self.assertEqual(plan["student"]["id"], str(self.student_profile.id))
         kinds = {pattern["kind"] for pattern in plan["patterns"]}
         self.assertEqual(kinds, {"risk", "academic", "attendance"})
         self.assertTrue(plan["strategies"])
+        self.assertIn("address the high risk alert", plan["goal"])
+        self.assertIn("raise grades in Mathematics", plan["goal"])
+        self.assertIn("improve attendance", plan["goal"])
+        self.assertEqual(plan["strategies"][0]["order"], 1)
+        self.assertEqual(
+            plan["strategies"][0]["owner"], "Guidance counselor"
+        )
+        self.assertEqual(plan["strategies"][0]["timeframe"], "Within 7 days")
         self.assertIn("Chat Student", resp.data["reply"])
+        self.assertIn("Goal:", resp.data["reply"])
+        self.assertIn("Guidance counselor", resp.data["reply"])
         self.assertIn("Nothing is saved", resp.data["reply"])
 
     def test_student_number_is_accepted(self):

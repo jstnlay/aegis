@@ -34,6 +34,9 @@ const DATA: InterventionStrategiesResponse = {
       section: "Einstein",
       grade_level: "Grade 7",
       priority: "high",
+      goal:
+        "Support the student to address the high risk alert; raise grades in Mathematics.",
+      review_in_days: 7,
       patterns: [
         { kind: "risk", detail: "high alert open 4 day(s)", level: "high" },
         { kind: "academic", detail: "Mathematics 62", failing: ["Mathematics"] },
@@ -44,6 +47,9 @@ const DATA: InterventionStrategiesResponse = {
           reason: "an open risk alert",
           pattern: "risk",
           source: "deterministic",
+          order: 1,
+          owner: "Guidance counselor",
+          timeframe: "Within 7 days",
         },
       ],
     },
@@ -54,6 +60,8 @@ const DATA: InterventionStrategiesResponse = {
       section: "Newton",
       grade_level: "Grade 7",
       priority: "monitor",
+      goal: "Support the student to reduce behavioral warnings or incidents.",
+      review_in_days: 21,
       patterns: [{ kind: "behavior", detail: "1 warning(s)" }],
       strategies: [
         {
@@ -61,6 +69,9 @@ const DATA: InterventionStrategiesResponse = {
           reason: "the behavioral pattern",
           pattern: "behavior",
           source: "deterministic",
+          order: 1,
+          owner: "Guidance counselor",
+          timeframe: "Within 14 days",
         },
       ],
     },
@@ -92,11 +103,33 @@ describe("InterventionStrategiesPage", () => {
     expect(screen.getByText("Ana Reyes")).toBeInTheDocument()
     expect(screen.getByText(/STU-001/)).toBeInTheDocument()
     expect(screen.getByText(/high alert open 4 day/)).toBeInTheDocument()
+    expect(screen.getByText("Plan goal for Ana Reyes")).toBeInTheDocument()
     expect(
-      screen.getByText("Same-week check-in and family contact")
+      screen.getByText(/address the high risk alert; raise grades in Mathematics/)
+    ).toBeInTheDocument()
+    expect(screen.getByText("Review progress within 7 days.")).toBeInTheDocument()
+    expect(
+      screen.getByText(/Step 1: Same-week check-in and family contact/)
     ).toBeInTheDocument()
     expect(screen.getByText("High priority")).toBeInTheDocument()
     expect(screen.getByText("Ben Cruz")).toBeInTheDocument()
+
+    const planLinks = screen.getAllByRole("link", {
+      name: "Open intervention plan",
+    })
+    expect(planLinks[0]).toHaveAttribute(
+      "href",
+      "/app/interventions?student=sp-1"
+    )
+    expect(
+      screen.getByRole("link", {
+        name: /Step 1: Same-week check-in and family contact/,
+      })
+    ).toHaveAttribute("href", "/app/interventions?student=sp-1")
+    const profileLinks = screen.getAllByRole("link", {
+      name: "View student profile",
+    })
+    expect(profileLinks[0]).toHaveAttribute("href", "/app/students/sp-1")
     expect(mockedUseInterventionStrategies).toHaveBeenCalledWith("term-1")
   })
 

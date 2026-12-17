@@ -2099,9 +2099,15 @@ export interface StrategyRecommendationItem {
   reason: string
   pattern: string
   source: "deterministic"
+  /** Position in this student's plan, starting at 1. */
+  order?: number
+  /** Who is expected to carry out the step. */
+  owner?: string
+  /** Suggested timing for the step. */
+  timeframe?: string
 }
 
-/** One student's ranked recommendation row. */
+/** One student's ranked recommendation row, including plan logistics. */
 export interface StudentStrategyRecommendation {
   /** `StudentProfile` UUID. */
   id: string
@@ -2110,6 +2116,10 @@ export interface StudentStrategyRecommendation {
   section: string | null
   grade_level: string | null
   priority: InterventionPriority
+  /** One student-specific goal built from the recorded patterns. */
+  goal?: string
+  /** Days until the plan should be reviewed. */
+  review_in_days?: number
   patterns: StrategyPattern[]
   strategies: StrategyRecommendationItem[]
 }

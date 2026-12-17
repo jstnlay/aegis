@@ -1,4 +1,4 @@
-import { Lightbulb } from "lucide-react"
+import { ExternalLink, Lightbulb } from "lucide-react"
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 
@@ -67,20 +67,27 @@ function RecommendationCard({
     section,
     grade_level: gradeLevel,
     priority,
+    goal,
+    review_in_days: reviewInDays,
     patterns,
     strategies,
   } = recommendation
 
   const placement = [section, gradeLevel].filter(Boolean).join(" · ")
+  const profileUrl = `/app/students/${id}`
+  const planUrl = `/app/interventions?student=${encodeURIComponent(id)}`
 
   return (
     <Card data-student-id={studentId}>
       <CardHeader className="gap-2">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Intervention plan
+            </p>
             <CardTitle className="text-base">
               <Link
-                to={`/app/students/${id}`}
+                to={profileUrl}
                 className="hover:underline focus-visible:underline"
               >
                 {name}
@@ -98,6 +105,24 @@ function RecommendationCard({
       </CardHeader>
 
       <CardContent className="space-y-4">
+        {goal || reviewInDays ? (
+          <div className="rounded-md border bg-muted/30 p-3">
+            {goal ? (
+              <>
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Plan goal for {name}
+                </h3>
+                <p className="mt-1 text-sm font-medium">{goal}</p>
+              </>
+            ) : null}
+            {reviewInDays ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Review progress within {reviewInDays} days.
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
         <div>
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
             Recorded patterns
@@ -118,23 +143,58 @@ function RecommendationCard({
 
         <div>
           <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Recommended strategies
+            Plan steps
           </h3>
-          <ol className="mt-2 list-decimal space-y-2 pl-5 text-sm">
-            {strategies.map((strategy, index) => (
-              <li key={`${strategy.pattern}-${index}`}>
-                <span className="font-medium">{strategy.title}</span>
-                <span className="block text-muted-foreground">
-                  {strategy.reason}
-                </span>
-              </li>
-            ))}
+          <p className="mt-1 text-xs text-muted-foreground">
+            Select a step to open a new intervention plan prefilled for {name}.
+          </p>
+          <ol className="mt-2 space-y-2">
+            {strategies.map((strategy, index) => {
+              const stepNumber = strategy.order ?? index + 1
+              const logistics = [strategy.owner, strategy.timeframe]
+                .filter(Boolean)
+                .join(" · ")
+              return (
+                <li key={`${strategy.pattern}-${index}`}>
+                  <Link
+                    to={planUrl}
+                    className="group block rounded-md border p-3 transition hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="text-sm font-medium group-hover:underline">
+                        Step {stepNumber}: {strategy.title}
+                      </span>
+                      <ExternalLink
+                        className="mt-0.5 size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </span>
+                    <span className="mt-1 block text-sm text-muted-foreground">
+                      {strategy.reason}
+                    </span>
+                    {logistics ? (
+                      <span className="mt-1 block text-xs text-muted-foreground">
+                        {logistics}
+                      </span>
+                    ) : null}
+                  </Link>
+                </li>
+              )
+            })}
           </ol>
         </div>
 
-        <Button asChild size="xs" variant="outline">
-          <Link to={`/app/students/${id}`}>View student profile</Link>
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button asChild size="xs" variant="outline">
+            <Link to={profileUrl}>View student profile</Link>
+          </Button>
+          <Button asChild size="xs">
+            <Link to={planUrl}>
+              Open intervention plan
+              <ExternalLink aria-hidden="true" />
+            </Link>
+          </Button>
+        </div>
       </CardContent>
     </Card>
   )
@@ -174,8 +234,10 @@ export function InterventionStrategiesPage() {
           </h2>
         </div>
         <p className="text-sm text-muted-foreground">
-          Deterministic strategies from each student&apos;s recorded academic,
-          attendance, behavioral and risk patterns. Nothing is saved here.
+          A proposed intervention plan for each student from their recorded
+          academic, attendance, behavioral and risk patterns. Select a step or
+          button to open a prefilled plan in Interventions. Nothing is saved
+          here.
         </p>
       </div>
 
@@ -191,9 +253,9 @@ export function InterventionStrategiesPage() {
         <Card>
           <CardHeader className="gap-3">
             <div className="space-y-1">
-              <CardTitle>Students with a recorded need</CardTitle>
+              <CardTitle>Student intervention plans</CardTitle>
               <CardDescription>
-                Showing {visible.length} of {rows.length} students
+                Showing {visible.length} of {rows.length} plans
                 {query.data?.term ? ` in ${query.data.term}` : ""}. Students
                 whose only record is an attendance absence are left out.
               </CardDescription>
@@ -212,7 +274,7 @@ export function InterventionStrategiesPage() {
 
           <CardContent>
             {rows.length === 0 ? (
-              <EmptyState message="No student has a recorded risk alert, weak grade, behavioral warning or active intervention in this term." />
+              <EmptyState message="No student has a recorded risk alert, finalized weak grade, behavioral warning or active intervention in this term. If grades were just imported, finalize them first." />
             ) : visible.length === 0 ? (
               <EmptyState message="No student matches this search." />
             ) : (

@@ -37,6 +37,7 @@ import {
   useSendChatMessage,
   type ChatMessage,
   type ChatResponse,
+  type InterventionRecommendations,
   type LearningResource,
 } from "@/features/chatbot/api"
 import { normalizeApiError } from "@/lib/error"
@@ -803,30 +804,7 @@ function ResponseDetail({ response }: { response: ChatResponse }) {
         It is a proposal — nothing here is saved.
       */}
       {plan && (plan.strategies?.length ?? 0) > 0 ? (
-        <div className="aegis-chat-intervention space-y-1">
-          <p className="font-medium">
-            Intervention plan for {plan.student?.name ?? "this student"}
-          </p>
-          {(plan.patterns?.length ?? 0) > 0 ? (
-            <p className="text-muted-foreground">
-              Patterns:{" "}
-              {plan.patterns?.map((pattern) => pattern.detail).join("; ")}
-            </p>
-          ) : null}
-          <ol className="list-decimal space-y-1 pl-4">
-            {plan.strategies?.map((strategy, index) => (
-              <li key={`${strategy.title}-${index}`}>
-                <span className="font-medium">{strategy.title}</span>
-                {strategy.reason ? (
-                  <span className="text-muted-foreground">
-                    {" "}
-                    — {strategy.reason}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ol>
-        </div>
+        <InterventionPlanDetail plan={plan} />
       ) : null}
 
       {sources.length > 0 ? (
@@ -865,6 +843,93 @@ function ResponseDetail({ response }: { response: ChatResponse }) {
         </p>
       ) : response.escalated ? (
         <Badge variant="destructive">Notified Guidance</Badge>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * The guidance chatbot's per-student plan. Steps open a prefilled intervention
+ * form, and the profile link opens the full record.
+ */
+function InterventionPlanDetail({
+  plan,
+}: {
+  plan: InterventionRecommendations
+}) {
+  const name = plan.student?.name ?? "this student"
+  const studentId = plan.student?.id
+  const profileUrl = studentId
+    ? `/app/students/${encodeURIComponent(studentId)}`
+    : null
+  const planUrl = studentId
+    ? `/app/interventions?student=${encodeURIComponent(studentId)}`
+    : null
+
+  return (
+    <div className="aegis-chat-intervention space-y-1">
+      <p className="font-medium">Intervention plan for {name}</p>
+      {plan.goal ? (
+        <p>
+          <span className="font-medium">Goal:</span> {plan.goal}
+        </p>
+      ) : null}
+      {(plan.patterns?.length ?? 0) > 0 ? (
+        <p className="text-muted-foreground">
+          Patterns:{" "}
+          {plan.patterns?.map((pattern) => pattern.detail).join("; ")}
+        </p>
+      ) : null}
+      <ol className="list-decimal space-y-1 pl-4">
+        {plan.strategies?.map((strategy, index) => {
+          const logistics = [strategy.owner, strategy.timeframe]
+            .filter(Boolean)
+            .join(" · ")
+          const body = (
+            <>
+              <span className="font-medium">{strategy.title}</span>
+              {strategy.reason ? (
+                <span className="text-muted-foreground">
+                  {" "}
+                  — {strategy.reason}
+                </span>
+              ) : null}
+              {logistics ? (
+                <span className="block text-muted-foreground">
+                  {logistics}
+                </span>
+              ) : null}
+            </>
+          )
+          return (
+            <li key={`${strategy.title}-${index}`}>
+              {planUrl ? (
+                <a
+                  href={planUrl}
+                  className="block rounded hover:underline focus-visible:underline"
+                >
+                  {body}
+                </a>
+              ) : (
+                body
+              )}
+            </li>
+          )
+        })}
+      </ol>
+      {profileUrl || planUrl ? (
+        <div className="flex flex-wrap gap-3 pt-1">
+          {profileUrl ? (
+            <a href={profileUrl} className="underline">
+              View student profile
+            </a>
+          ) : null}
+          {planUrl ? (
+            <a href={planUrl} className="underline">
+              Open intervention plan
+            </a>
+          ) : null}
+        </div>
       ) : null}
     </div>
   )
