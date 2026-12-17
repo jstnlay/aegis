@@ -57,6 +57,11 @@ CLIENT_WORKBOOKS = (
 #: Grade levels covered by the client datasets.
 CLIENT_LEVELS = (7, 8, 9, 10)
 
+#: The client section each grade level's workbooks write, matching the ECR
+#: rosters (``docs/client-datasets/README.md``). Two classes share a grade
+#: level, but the school's four classes never do, so a level names one section.
+CLIENT_SECTION_BY_LEVEL = {7: "Timothy", 8: "Ephesians", 9: "Daniel", 10: "Daniel"}
+
 #: The generated Term 2/3 samples and SF2 attendance files.
 CLIENT_DATASET_DIR = Path("docs") / "client-datasets"
 GENERATED_GRADE_FILE = "grades-ecr-client-grade-{level}-term-{number}.xlsx"
@@ -278,9 +283,14 @@ class Command(BaseCommand):
     def _finalized_exists(self, entry, term):
         if term is None or entry.level is None:
             return False
+        # Scope to the client's own section for this level. Matching by grade
+        # level alone would treat the QA seed's finalized grades - same levels,
+        # same terms, different sections - as the client's, and skip an import
+        # that has not happened yet. The deployed database carries both.
         return Grade.objects.filter(
             term=term,
             status=Grade.StatusChoices.FINALIZED,
+            subject_assignment__section__name=CLIENT_SECTION_BY_LEVEL[entry.level],
             subject_assignment__section__grade_level__level_number=entry.level,
             subject_assignment__academic_year__name=CLIENT_ACADEMIC_YEAR,
         ).exists()

@@ -838,6 +838,79 @@ class ClientDatasetLoaderTest(TestCase):
             GRADE_ROWS_PER_TERM[7],
         )
 
+    def test_another_sections_finalized_grade_does_not_skip_the_client_file(self):
+        """
+        The deployed database carries the QA seed next to the client data.
+
+        Both have Term 2 grades for grade 7, so a skip test that matched the
+        grade level alone skipped the client's own Term 2 workbook before it
+        ever loaded. The skip must key on the client section.
+        """
+        from apps.academics.models import (
+            AcademicYear,
+            Enrollment,
+            GradeLevel,
+            GradingPeriod,
+            Section,
+            Subject,
+            SubjectAssignment,
+        )
+        from apps.accounts.models import FacultyProfile
+
+        roster = self._entry("roster", 7)
+        grade_two = self._entry("grades", 7, "Term 2")
+        self._run("--path", str(roster.path))
+
+        year = AcademicYear.objects.get(name="2026-2027")
+        level = GradeLevel.objects.get(level_number=7)
+        qa_section = Section.objects.create(
+            name="Rizal", grade_level=level, academic_year=year
+        )
+        subject = Subject.objects.create(
+            name="QA Math", code="QAM-7", grade_level=level
+        )
+        faculty = FacultyProfile.objects.first()
+        assignment = SubjectAssignment.objects.create(
+            subject=subject, section=qa_section, academic_year=year, faculty=faculty
+        )
+        user = User.objects.create_user(
+            email="qa.seed.7@test.com", password="pass12345", role="student"
+        )
+        profile = StudentProfile.objects.create(
+            user=user,
+            student_id="QASEED7",
+            grade_level=level,
+            section=qa_section,
+            enrollment_date=year.start_date,
+        )
+        Enrollment.objects.create(
+            student=profile,
+            section=qa_section,
+            academic_year=year,
+            date_enrolled=year.start_date,
+            is_active=True,
+        )
+        Grade.objects.create(
+            student=profile,
+            subject_assignment=assignment,
+            grading_period=GradingPeriod.objects.get(
+                academic_year=year, name="Term 2"
+            ),
+            score=90,
+            status=Grade.StatusChoices.FINALIZED,
+            encoded_by=faculty,
+        )
+
+        before = ImportJob.objects.count()
+        out, _backfill = self._run("--path", str(grade_two.path))
+
+        self.assertNotIn("SKIP", out)
+        self.assertEqual(ImportJob.objects.count(), before + 1)
+        job = ImportJob.objects.latest("created_at")
+        self.assertEqual(job.status, "completed")
+        self.assertEqual(job.error_rows, 0)
+        self.assertEqual(job.processed_rows, GRADE_ROWS_PER_TERM[7])
+
     def test_a_path_outside_the_manifest_is_refused(self):
         outside = REPO_ROOT / "not-a-client-dataset.xlsx"
         with self.assertRaises(CommandError):
