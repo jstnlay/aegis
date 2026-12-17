@@ -60,9 +60,13 @@ honest as the rows behind it.
 
 - `docs/client-datasets/` already ships Term 1, Term 2 and Term 3 attendance
   workbooks for Grades 7–10, and Term 2/Term 3 grade workbooks.
-- `apps/data_import/management/commands/import_client_datasets.py` currently
-  loads only the four Term 1 grade workbooks at the repository root. It does
-  not load attendance and does not load the term 2/3 files.
+- `apps/data_import/management/commands/import_client_datasets.py` now runs a
+  28-upload manifest: four rosters, four Term 1 grade workbooks at the
+  repository root, eight generated Term 2/3 grade workbooks, and twelve SF2
+  attendance files. Rosters load first; every row is tagged with its
+  `2026-2027` `AcademicTerm`; a client workbook whose grades are already
+  finalized is skipped. After a clean run it calls `backfill_attendance` and
+  prints per-term coverage.
 - `apps/data_import/tests_term_datasets.py` proves the per-term import pipeline
   works for two sections, but the QA/demo school is not guaranteed to have
   those rows.
@@ -96,7 +100,25 @@ honest as the rows behind it.
   term.
 - No screen draws a flat line or a zero where the database has no rows.
 
-### 3.4 Estimate
+### 3.4 Status (done)
+
+Workstream A is complete and verified on the deployed QA database
+(Supabase, `2026-2027`):
+
+| Term | Grades | Finalized | Attendance | Months |
+| --- | --- | --- | --- | --- |
+| Term 1 | 1213 | 1213 | 14688 | 2026-06 … 2026-09 |
+| Term 2 | 800 | 800 | 13872 | 2026-09 … 2026-12 |
+| Term 3 | 648 | 400 | 14076 | 2027-01 … 2027-04 |
+
+The 28-upload loader imported the client rosters, all Term 2/3 grades and all
+attendance; Term 1 client grades were already finalized and were skipped.
+Trends read every term: attendance covers all 12 recorded months across the
+three terms, and the period average spans Term 1 to Term 3. The client Term 2/3
+grades remain `draft`; publishing them (`provision_client_access
+--finalize-grades`) is left to the operator.
+
+### 3.5 Estimate
 
 2–3 days, mostly import verification and the coverage check. This is not a
 prerequisite for writing code, but it is a prerequisite for the demo.
