@@ -30,11 +30,13 @@ Term 1.
 
 import os
 from datetime import date, timedelta
+from io import StringIO
 from pathlib import Path
 from unittest import mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.db.models import Q
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
@@ -43,7 +45,8 @@ from apps.accounts.models import StudentProfile, User
 from apps.academics.models import AcademicTerm, Grade, Section
 from apps.attendance.models import AttendanceRecord
 from apps.data_import import deped_forms
-from apps.data_import.constants import JobStatus
+from apps.data_import.constants import ImportType, JobStatus
+from apps.data_import.management.commands import import_client_datasets
 from apps.data_import.models import ImportJob
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -685,3 +688,161 @@ class ClientEcrImportTest(TestCase):
             ),
             {"Term 1", "Term 2", "Term 3"},
         )
+
+
+class ClientDatasetManifestTest(SimpleTestCase):
+    """The loader names exactly the 28 shipped client uploads, in load order."""
+
+    def test_the_manifest_is_rosters_then_grades_then_attendance(self):
+        entries = import_client_datasets.build_manifest()
+
+        self.assertEqual(len(entries), 28)
+        self.assertEqual(
+            [entry.import_type for entry in entries],
+            ["students"] * 4 + ["grades"] * 12 + ["attendance"] * 12,
+        )
+        # The roster is a separate upload per class, before any grade or
+        # attendance file, because those resolve a learner via enrollment.
+        self.assertEqual([entry.level for entry in entries[:4]], [7, 8, 9, 10])
+        self.assertEqual(
+            [entry.term_name for entry in entries[4:8]], ["Term 1"] * 4
+        )
+        self.assertEqual(
+            [entry.term_name for entry in entries[8:16]], ["Term 2"] * 4 + ["Term 3"] * 4
+        )
+        self.assertEqual(
+            [entry.term_name for entry in entries[16:]],
+            ["Term 1"] * 4 + ["Term 2"] * 4 + ["Term 3"] * 4,
+        )
+
+    def test_every_manifest_file_exists(self):
+        missing = [
+            entry.path
+            for entry in import_client_datasets.build_manifest()
+            if not entry.path.is_file()
+        ]
+        self.assertEqual(missing, [], "a shipped dataset file is not on disk")
+
+
+class ClientDatasetLoaderTest(TestCase):
+    """`import_client_datasets` loads all 28 uploads into the right term."""
+
+    @classmethod
+    def setUpTestData(cls):
+        with mock.patch.dict(os.environ, {"QA_SHARED_PASSWORD": "Tmp-Qa-Pass-1"}):
+            call_command("provision_qa_accounts", stdout=mock.MagicMock())
+        call_command("provision_client_school", stdout=mock.MagicMock())
+
+    def _run(self, *paths):
+        """Run the loader with the attendance backfill stubbed.
+
+        The backfill has its own tests; here it would write tens of thousands
+        of rows and tell us nothing about file routing, so it is mocked and
+        only the call itself is asserted.
+        """
+        out = StringIO()
+        with mock.patch.object(
+            import_client_datasets, "call_command"
+        ) as backfill:
+            call_command("import_client_datasets", *paths, stdout=out)
+        return out.getvalue(), backfill
+
+    def _entry(self, label, level, term_name=None):
+        for entry in import_client_datasets.build_manifest():
+            if (
+                entry.label == label
+                and entry.level == level
+                and entry.term_name == term_name
+            ):
+                return entry
+        raise AssertionError(f"no manifest entry {label} level {level} {term_name}")
+
+    def _term(self, name):
+        return AcademicTerm.objects.get(name=name, academic_year="2026-2027")
+
+    def test_the_command_loads_every_dataset_with_no_row_errors(self):
+        out, backfill = self._run()
+
+        jobs = list(ImportJob.objects.all())
+        self.assertEqual(len(jobs), 28)
+        self.assertEqual(
+            [job.import_type for job in jobs].count("students"), 4
+        )
+        self.assertEqual([job.import_type for job in jobs].count("grades"), 12)
+        self.assertEqual(
+            [job.import_type for job in jobs].count("attendance"), 12
+        )
+        self.assertEqual(
+            [(job.status, job.error_rows) for job in jobs],
+            [("completed", 0)] * 28,
+        )
+
+        # The client grades land in the term their file names, and only there.
+        self.assertEqual(
+            Grade.objects.filter(term=self._term("Term 1")).count(),
+            TOTAL_GRADE_ROWS,
+        )
+        for name in ("Term 2", "Term 3"):
+            self.assertEqual(
+                Grade.objects.filter(term=self._term(name)).count(),
+                sum(GRADE_ROWS_PER_TERM.values()),
+            )
+
+        # The attendance samples land in their own term, before any backfill.
+        for name in ("Term 1", "Term 2", "Term 3"):
+            self.assertEqual(
+                AttendanceRecord.objects.filter(term=self._term(name)).count(),
+                sum(CLIENT_ROSTERS.values()) * WEEKDAYS,
+            )
+
+        # Every generated term's rows are tagged with that term's period, so
+        # the header-term filter and the analytics trends find them.
+        self.assertEqual(
+            set(
+                Grade.objects.filter(term=self._term("Term 2")).values_list(
+                    "grading_period__name", flat=True
+                )
+            ),
+            {"Term 2"},
+        )
+
+        self.assertNotIn("SKIP", out)
+        self.assertIn("COVERAGE Term 1", out)
+        self.assertIn("COVERAGE Term 2", out)
+        self.assertIn("COVERAGE Term 3", out)
+        self.assertEqual(backfill.call_count, 1)
+        self.assertEqual(backfill.call_args.args[0], "backfill_attendance")
+
+    def test_a_finalized_grade_file_is_skipped_not_reimported(self):
+        roster = self._entry("roster", 7)
+        grade_two = self._entry("grades", 7, "Term 2")
+
+        self._run("--path", str(roster.path), "--path", str(grade_two.path))
+        term_two = self._term("Term 2")
+        Grade.objects.filter(
+            term=term_two,
+            subject_assignment__section__grade_level__level_number=7,
+        ).update(status=Grade.StatusChoices.FINALIZED)
+
+        before = ImportJob.objects.count()
+        out, _backfill = self._run("--path", str(grade_two.path))
+
+        self.assertIn("SKIP", out)
+        self.assertIn(grade_two.path.name, out)
+        self.assertEqual(ImportJob.objects.count(), before)
+        # The finalized rows survive: they are a signed academic record.
+        self.assertEqual(
+            Grade.objects.filter(
+                term=term_two, status=Grade.StatusChoices.FINALIZED
+            ).count(),
+            GRADE_ROWS_PER_TERM[7],
+        )
+
+    def test_a_path_outside_the_manifest_is_refused(self):
+        outside = REPO_ROOT / "not-a-client-dataset.xlsx"
+        with self.assertRaises(CommandError):
+            self._run("--path", str(outside))
+
+    def test_an_unknown_uploader_is_refused(self):
+        with self.assertRaises(CommandError):
+            self._run("--email", "nobody@example.invalid")
