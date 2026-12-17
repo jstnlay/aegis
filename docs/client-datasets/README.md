@@ -207,13 +207,15 @@ A learner email from the local CSV therefore answers "Incorrect email or
 password. Check both and try again."
 
 Load the client data into the deployed database once, from this checkout,
-by pointing the settings at it. Take the host, user and password from the
-Render service's `DATABASE_*` variables (the user carries the Supabase
-project ref):
+by pointing the settings at it. Take the host, database, user and password
+from the Render service's `DATABASE_*` variables (the user carries the Supabase
+project ref, and the database is `postgres`; the settings default
+`DATABASE_NAME=aegis_db` does not exist on Supabase):
 
 ```powershell
 cd backend/aegis_backend
 $env:DATABASE_HOST = "aws-0-ap-southeast-1.pooler.supabase.com"
+$env:DATABASE_NAME = "postgres"
 $env:DATABASE_USER = "postgres.<project-ref>"
 $env:DATABASE_PASSWORD = "<password>"
 
