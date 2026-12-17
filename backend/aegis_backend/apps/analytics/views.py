@@ -398,6 +398,23 @@ class SchoolWideAttendanceByTermView(APIView):
         )
 
 
+class DataCoverageView(APIView):
+    """
+    GET /api/v1/analytics/data-coverage/
+
+    Read-only coverage report for administrators: grades and attendance per
+    term and month, section-months with no attendance, and latest imports.
+    Aggregate counts only.
+    """
+
+    permission_classes = [IsAdminUser]
+
+    def get(self, request):
+        return Response(
+            {"status": "ok", "data": services.data_coverage()}
+        )
+
+
 class SubjectTrendsView(StaffAnalyticsView):
     """Subject performance trends."""
 

@@ -21,6 +21,7 @@ import {
   formatPercentValue,
 } from "@/components/charts/chart-config"
 import type { ForecastResult } from "@/features/admin/api"
+import { monthsInRange } from "@/lib/chart-months"
 
 /**
  * Recorded month series with the projected point drawn as a dashed segment.
@@ -28,9 +29,8 @@ import type { ForecastResult } from "@/features/admin/api"
  * The projection is an extension of the recorded line, not a second series
  * with equal standing: the first `Recorded` segment is solid, the segment that
  * reaches the estimate is dashed, and the tooltip names the projected month.
- * When a term is selected, every calendar month of that term is kept on the
- * axis with a gap for months the backend did not record, so the chart shows
- * the whole term instead of only the imported month.
+ * The range covers every term, so every calendar month in that span stays on
+ * the axis with a gap for months the backend did not record.
  */
 
 /** `2026-01` + 3 → `2026-04`, in UTC so a local timezone cannot shift the month. */
@@ -44,35 +44,18 @@ function addMonths(month: string, offset: number): string {
   )}`
 }
 
-/** Every calendar month key between two ISO dates, inclusive. */
-function monthsInRange(start: string, end: string): string[] {
-  const [startYear, startMonth] = start.split("-").map(Number)
-  const [endYear, endMonth] = end.split("-").map(Number)
-  if (!startYear || !startMonth || !endYear || !endMonth) return []
-  const keys: string[] = []
-  let index = startYear * 12 + (startMonth - 1)
-  const last = endYear * 12 + (endMonth - 1)
-  while (index <= last) {
-    const year = Math.floor(index / 12)
-    const month = (index % 12) + 1
-    keys.push(`${year}-${String(month).padStart(2, "0")}`)
-    index += 1
-  }
-  return keys
-}
-
 export function ForecastChart({
   data,
   isLoading,
   error,
-  termStart,
-  termEnd,
+  rangeStart,
+  rangeEnd,
 }: {
   data: ForecastResult | undefined
   isLoading: boolean
   error: unknown
-  termStart?: string | null
-  termEnd?: string | null
+  rangeStart?: string | null
+  rangeEnd?: string | null
 }) {
   const series = data?.series ?? []
   const last = series[series.length - 1]
@@ -83,8 +66,8 @@ export function ForecastChart({
     series.map((point) => [point.month, point.value])
   )
   const monthKeys = new Set(recordedByMonth.keys())
-  if (termStart && termEnd) {
-    for (const key of monthsInRange(termStart, termEnd)) monthKeys.add(key)
+  if (rangeStart && rangeEnd) {
+    for (const key of monthsInRange(rangeStart, rangeEnd)) monthKeys.add(key)
   }
   const projectedMonth =
     last && estimate !== null ? addMonths(last.month, data?.months ?? 0) : null

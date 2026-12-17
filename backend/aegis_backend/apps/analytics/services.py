@@ -430,6 +430,137 @@ def school_wide_attendance_by_term(term_id=None) -> dict[str, Any]:
     return {"terms": result}
 
 
+def _months_between(start_date, end_date):
+    """Every calendar month key inside two dates, inclusive."""
+    if not start_date or not end_date or start_date > end_date:
+        return []
+    index = start_date.year * 12 + (start_date.month - 1)
+    last = end_date.year * 12 + (end_date.month - 1)
+    keys = []
+    while index <= last:
+        year, month = divmod(index, 12)
+        keys.append(f"{year}-{month + 1:02d}")
+        index += 1
+    return keys
+
+
+def data_coverage() -> dict[str, Any]:
+    """
+    Read-only coverage report: what data the trends and reports can read.
+
+    For every academic term it reports finalized grades, attendance rows per
+    month, sections with attendance, and section-months with no attendance.
+    It also names the latest completed import per dataset. Aggregate counts
+    only; no student is identified.
+    """
+    from apps.academics.models import AcademicTerm, Grade, Section
+    from apps.attendance.models import AttendanceRecord
+    from apps.data_import.constants import ImportType, JobStatus
+    from apps.data_import.models import ImportJob
+
+    terms = []
+    for term in AcademicTerm.objects.order_by("start_date", "name"):
+        grades = Grade.objects.filter(term=term)
+        if term.start_date and term.end_date:
+            records = AttendanceRecord.objects.filter(
+                date__gte=term.start_date, date__lte=term.end_date
+            )
+            month_keys = _months_between(term.start_date, term.end_date)
+        else:
+            records = AttendanceRecord.objects.filter(term=term)
+            month_keys = []
+
+        month_counts: dict[str, dict[str, Any]] = {}
+        observed: set[tuple[Any, str]] = set()
+        section_ids: set[Any] = set()
+        for record_date, status, section_id in records.values_list(
+            "date", "status", "section_id"
+        ):
+            if status not in ("present", "late", "absent"):
+                continue
+            section_ids.add(section_id)
+            key = record_date.strftime("%Y-%m")
+            bucket = month_counts.setdefault(
+                key,
+                {
+                    "month": key,
+                    "label": record_date.strftime("%b %Y"),
+                    "count": 0,
+                },
+            )
+            bucket["count"] += 1
+            observed.add((section_id, key))
+
+        sections = list(
+            Section.objects.filter(academic_year__name=term.academic_year)
+            .select_related("grade_level")
+            .order_by("grade_level__level_number", "name")
+        )
+        missing_attendance = []
+        if term.start_date and term.end_date:
+            for section in sections:
+                for key in month_keys:
+                    if (section.id, key) not in observed:
+                        missing_attendance.append(
+                            {
+                                "month": key,
+                                "section_id": str(section.id),
+                                "section_name": section.name,
+                                "grade_level": section.grade_level.name,
+                            }
+                        )
+
+        month_rows = [month_counts[key] for key in sorted(month_counts)]
+        term_section_ids = {section.id for section in sections}
+        terms.append(
+            {
+                "term_id": str(term.id),
+                "term_name": term.name,
+                "academic_year": term.academic_year,
+                "is_active": term.is_active,
+                "start_date": (
+                    term.start_date.isoformat() if term.start_date else None
+                ),
+                "end_date": term.end_date.isoformat() if term.end_date else None,
+                "grade_count": grades.count(),
+                "finalized_grade_count": grades.filter(
+                    status=Grade.StatusChoices.FINALIZED
+                ).count(),
+                "attendance_count": records.count(),
+                "attendance_months": month_rows,
+                "recorded_months": len(month_rows),
+                "low_data": len(month_rows) == 1,
+                "sections_total": len(sections),
+                "sections_with_attendance": len(section_ids & term_section_ids),
+                "missing_attendance": missing_attendance,
+            }
+        )
+
+    latest_imports = []
+    for import_type, label in ImportType.CHOICES:
+        job = (
+            ImportJob.objects.filter(
+                import_type=import_type, status=JobStatus.COMPLETED
+            )
+            .order_by("-completed_at", "-created_at")
+            .first()
+        )
+        latest_imports.append(
+            {
+                "import_type": import_type,
+                "label": label,
+                "latest_at": (
+                    job.completed_at.isoformat()
+                    if job and job.completed_at
+                    else None
+                ),
+                "file_name": job.file.name.rsplit("/", 1)[-1] if job and job.file else None,
+            }
+        )
+
+    return {"terms": terms, "latest_imports": latest_imports}
+
+
 def student_attendance_summary(student_profile, term_id=None) -> dict[str, Any]:
     """Attendance summary for a single student."""
     from apps.attendance.models import AttendanceRecord

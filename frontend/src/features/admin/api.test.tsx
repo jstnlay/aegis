@@ -20,6 +20,8 @@ import {
   useRiskDistribution,
   useSchoolWideAcademicTrend,
   useSchoolWideMetrics,
+  useForecast,
+  useSectionPerformance,
 } from "@/features/admin/api"
 
 vi.mock("@/lib/api", () => ({
@@ -161,6 +163,62 @@ describe("admin analytics clients", () => {
 
     expect(mockedGet).toHaveBeenCalledWith(
       "/analytics/academic-trend/?months=12"
+    )
+  })
+
+  it("forecasts across every term without the header term filter", async () => {
+    mockedGet.mockResolvedValueOnce({
+      data: {
+        status: "ok",
+        data: {
+          metric: "grade_average",
+          months: 6,
+          unit: "percent",
+          estimate: null,
+          insufficient_data: true,
+          trend: "unknown",
+          reason: "Not enough months on record.",
+          coverage: { points: 0, from: null, to: null },
+          series: [],
+        },
+      },
+    })
+
+    const { result } = renderHook(() => useForecast("grade_average", 6), {
+      wrapper: createWrapper(),
+    })
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(mockedGet).toHaveBeenCalledWith(
+      "/analytics/forecast/?metric=grade_average&months=6"
+    )
+  })
+
+  it("reads section performance across every term", async () => {
+    mockedGet.mockResolvedValueOnce({
+      data: {
+        status: "ok",
+        data: {
+          section_id: "sec-1",
+          section_name: "Timothy",
+          grade_level: "Grade 7",
+          total_students: 30,
+          grade_average: 84.5,
+          total_grades: 300,
+        },
+      },
+    })
+
+    const { result } = renderHook(
+      () => useSectionPerformance("sec-1", 12),
+      { wrapper: createWrapper() }
+    )
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+
+    expect(mockedGet).toHaveBeenCalledWith(
+      "/analytics/sections/sec-1/performance/?months=12"
     )
   })
 

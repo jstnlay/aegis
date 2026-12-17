@@ -1049,18 +1049,76 @@ export interface ForecastResult {
 export type ForecastMetric = "grade_average" | "attendance_rate" | "risk_alerts"
 
 export function useForecast(metric: ForecastMetric, months: number) {
-  const { termId } = useTermFilter()
   return useQuery<ForecastResult, Error>({
-    queryKey: ["analytics", "forecast", metric, months, termId ?? ""],
+    queryKey: ["analytics", "forecast", metric, months],
     queryFn: async () => {
       const { data } = await apiClient.get<{
         status: string
         data: ForecastResult
       }>(
-        `/analytics/forecast/?metric=${metric}&months=${months}${
-          termId ? `&term_id=${termId}` : ""
-        }`
+        `/analytics/forecast/?metric=${metric}&months=${months}`
       )
+      return data.data
+    },
+  })
+}
+
+/** One term-month's attendance count in the coverage report. */
+export interface AttendanceCoverageMonth {
+  month: string
+  label: string
+  count: number
+}
+
+export interface MissingAttendance {
+  month: string
+  section_id: string
+  section_name: string
+  grade_level: string
+}
+
+export interface TermCoverage {
+  term_id: string
+  term_name: string
+  academic_year: string
+  is_active: boolean
+  start_date: string | null
+  end_date: string | null
+  grade_count: number
+  finalized_grade_count: number
+  attendance_count: number
+  attendance_months: AttendanceCoverageMonth[]
+  recorded_months: number
+  low_data: boolean
+  sections_total: number
+  sections_with_attendance: number
+  missing_attendance: MissingAttendance[]
+}
+
+export interface LatestImport {
+  import_type: string
+  label: string
+  latest_at: string | null
+  file_name: string | null
+}
+
+export interface DataCoverage {
+  terms: TermCoverage[]
+  latest_imports: LatestImport[]
+}
+
+/**
+ * Read-only coverage report: grades and attendance per term/month, missing
+ * section-months, and the latest completed import per dataset.
+ */
+export function useDataCoverage() {
+  return useQuery<DataCoverage, Error>({
+    queryKey: ["analytics", "data-coverage"],
+    queryFn: async () => {
+      const { data } = await apiClient.get<{
+        status: string
+        data: DataCoverage
+      }>("/analytics/data-coverage/")
       return data.data
     },
   })
@@ -1103,13 +1161,11 @@ export function useSectionPerformance(
   sectionId: string | null,
   months?: number | null
 ) {
-  const { termId } = useTermFilter()
   return useQuery<SectionPerformance, Error>({
     queryKey: [
       "analytics",
       "section-performance",
       sectionId,
-      termId ?? "",
       months ?? "all",
     ],
     enabled: Boolean(sectionId),
@@ -1120,7 +1176,7 @@ export function useSectionPerformance(
       }>(
         analyticsQuery(
           `/analytics/sections/${sectionId ?? ""}/performance/`,
-          termId,
+          null,
           months
         )
       )

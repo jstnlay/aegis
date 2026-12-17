@@ -33,6 +33,7 @@ import {
   useSchoolWideAttendanceByTerm,
   type AttendanceTermSummary,
 } from "@/features/admin/api"
+import { monthsInRange } from "@/lib/chart-months"
 
 const STATUS_SERIES = [
   { key: "present", label: "Present", color: "var(--chart-2)" },
@@ -88,23 +89,6 @@ function monthLabel(key: string): string {
   const [year, month] = key.split("-")
   const index = Number(month) - 1
   return `${MONTH_LABELS[index] ?? month} ${year}`
-}
-
-/** Every calendar month key between two ISO dates, inclusive. */
-function monthsInRange(start: string, end: string): string[] {
-  const [startYear, startMonth] = start.split("-").map(Number)
-  const [endYear, endMonth] = end.split("-").map(Number)
-  if (!startYear || !startMonth || !endYear || !endMonth) return []
-  const keys: string[] = []
-  let index = startYear * 12 + (startMonth - 1)
-  const last = endYear * 12 + (endMonth - 1)
-  while (index <= last) {
-    const year = Math.floor(index / 12)
-    const month = (index % 12) + 1
-    keys.push(`${year}-${String(month).padStart(2, "0")}`)
-    index += 1
-  }
-  return keys
 }
 
 /**

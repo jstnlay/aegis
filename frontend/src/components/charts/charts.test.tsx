@@ -756,14 +756,14 @@ describe("ForecastChart", () => {
     expect(label).toContain("2026-06 (3 months ahead): 72.5%")
   })
 
-  it("keeps every month of the selected term on the axis", async () => {
+  it("keeps every calendar month across all terms on the axis", async () => {
     renderChart(
       <ForecastChart
         data={forecast}
         isLoading={false}
         error={null}
-        termStart="2026-01-01"
-        termEnd="2026-05-31"
+        rangeStart="2026-01-01"
+        rangeEnd="2026-05-31"
       />
     )
 

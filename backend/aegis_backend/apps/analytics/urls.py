@@ -50,6 +50,11 @@ urlpatterns = [
         name="analytics-grade-level-comparison",
     ),
     path(
+        "data-coverage/",
+        views.DataCoverageView.as_view(),
+        name="analytics-data-coverage",
+    ),
+    path(
         "subjects/trends/",
         views.SubjectTrendsView.as_view(),
         name="analytics-subject-trends",

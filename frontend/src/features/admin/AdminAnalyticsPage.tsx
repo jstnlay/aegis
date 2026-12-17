@@ -39,12 +39,14 @@ import { AcademicTrendChart } from "@/components/charts/TrendCharts"
 import { AttendanceTrendExplorer } from "@/components/charts/AttendanceTrendExplorer"
 import { Label } from "@/components/ui/label"
 import {
+  useDataCoverage,
   useForecast,
   useRiskDistribution,
   useSchoolWideMetrics,
   useSectionPerformance,
   useSections,
   type ForecastMetric,
+  type TermCoverage,
 } from "@/features/admin/api"
 import { useTermFilter } from "@/features/terms/TermFilter"
 import { formatCount, formatPercent } from "@/lib/metric-format"
@@ -150,8 +152,22 @@ export function AdminAnalyticsPage() {
   )
   const riskQuery = useRiskDistribution()
   const metric = METRIC_BY_TAB[tab]
-  const { terms, termId } = useTermFilter()
-  const selectedTerm = terms.find((term) => term.id === termId) ?? null
+  const { terms } = useTermFilter()
+  const datedTerms = terms.filter((term) => term.start_date && term.end_date)
+  const rangeStart = datedTerms.length
+    ? datedTerms.reduce(
+        (earliest, term) =>
+          term.start_date! < earliest ? term.start_date! : earliest,
+        datedTerms[0]!.start_date!
+      )
+    : null
+  const rangeEnd = datedTerms.length
+    ? datedTerms.reduce(
+        (latest, term) =>
+          term.end_date! > latest ? term.end_date! : latest,
+        datedTerms[0]!.end_date!
+      )
+    : null
   const forecastQuery = useForecast(metric, months)
 
   const academicsContent = (
@@ -364,8 +380,8 @@ export function AdminAnalyticsPage() {
                 // This branch only renders after the query succeeded; a later
                 // refetch failure flips the branch above to its error note.
                 error={null}
-                termStart={selectedTerm?.start_date}
-                termEnd={selectedTerm?.end_date}
+                rangeStart={rangeStart}
+                rangeEnd={rangeEnd}
               />
             </>
           )}
@@ -598,6 +614,8 @@ export function AdminAnalyticsPage() {
         </MetricCard>
       </div>
 
+      <DataCoverageStrip />
+
       {/*
         Analysis modes, the way the livestock dashboard the client cited
         arranges them. The mode decides what the screen answers, so it sits
@@ -627,5 +645,50 @@ export function AdminAnalyticsPage() {
       {mode === "prescriptive" ? prescriptiveContent : null}
       {mode === "surveillance" ? surveillanceContent : null}
     </div>
+  )
+}
+
+function coverageMonthSpan(term: TermCoverage): string {
+  const months = term.attendance_months
+  if (months.length === 0) return "no months recorded"
+  if (months.length === 1) return months[0]!.label
+  return `${months[0]!.label} to ${months[months.length - 1]!.label}`
+}
+
+function DataCoverageStrip() {
+  const query = useDataCoverage()
+
+  if (query.isLoading || query.isError || !query.data) return null
+  if (query.data.terms.length === 0) return null
+
+  return (
+    <Card data-panel="data-coverage">
+      <CardContent className="space-y-2 pt-6">
+        <p className="text-sm font-medium">Data coverage</p>
+        <ul className="space-y-1 text-xs text-muted-foreground">
+          {query.data.terms.map((term) => (
+            <li key={term.term_id}>
+              <span className="font-medium text-foreground">
+                {term.term_name} ({term.academic_year})
+              </span>
+              {": "}
+              {formatCount(term.finalized_grade_count)} finalized grades ·{" "}
+              {formatCount(term.attendance_count)} attendance rows ·{" "}
+              {term.sections_with_attendance}/{term.sections_total} sections ·{" "}
+              {coverageMonthSpan(term)}
+              {term.recorded_months === 0 ? (
+                <span className="ml-1 font-medium text-foreground">
+                  No attendance recorded for this term.
+                </span>
+              ) : term.low_data ? (
+                <span className="ml-1 font-medium text-foreground">
+                  Only one month is recorded for this term.
+                </span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      </CardContent>
+    </Card>
   )
 }

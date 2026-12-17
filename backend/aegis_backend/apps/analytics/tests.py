@@ -1096,3 +1096,99 @@ class AttendanceByTermTest(AnalyticsTrendTestBase):
         self.force_auth(self.admin_user)
         resp = self.client.get(f"{self.URL}?term_id=nonsense")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class DataCoverageTest(AnalyticsTrendTestBase):
+    """The read-only coverage report behind the admin coverage strip."""
+
+    URL = "/api/v1/analytics/data-coverage/"
+
+    def setUp(self):
+        super().setUp()
+        from apps.analytics import services
+
+        self.services = services
+        self.term = AcademicTerm.objects.create(
+            name="Coverage Term",
+            academic_year="2024-2025",
+            start_date=date(2024, 6, 1),
+            end_date=date(2024, 8, 31),
+            is_active=False,
+        )
+        self.period = GradingPeriod.objects.create(
+            academic_year=self.academic_year,
+            academic_term=self.term,
+            name="Coverage Period",
+            order=1,
+            start_date=date(2024, 6, 1),
+            end_date=date(2024, 8, 31),
+        )
+        self.grade = self.add_grade(self.period, Decimal("90"))
+        # One recorded month only: the strip must call this term low-data.
+        self.add_attendance(date(2024, 7, 1), "present")
+
+    def _term(self, data):
+        return next(
+            term for term in data["terms"] if term["term_name"] == "Coverage Term"
+        )
+
+    def test_it_counts_grades_attendance_and_the_recorded_month(self):
+        data = self.services.data_coverage()
+        term = self._term(data)
+
+        self.assertEqual(self.grade.term_id, self.term.id)
+        self.assertEqual(term["grade_count"], 1)
+        self.assertEqual(term["finalized_grade_count"], 1)
+        self.assertEqual(term["attendance_count"], 1)
+        self.assertEqual(
+            [month["month"] for month in term["attendance_months"]], ["2024-07"]
+        )
+        self.assertEqual(term["recorded_months"], 1)
+
+    def test_a_single_recorded_month_is_flagged_low_data(self):
+        term = self._term(self.services.data_coverage())
+        self.assertTrue(term["low_data"])
+
+    def test_the_missing_section_months_are_the_dated_gaps(self):
+        term = self._term(self.services.data_coverage())
+
+        self.assertEqual(term["sections_total"], 1)
+        self.assertEqual(term["sections_with_attendance"], 1)
+        # June and August are inside the term but carry no record.
+        self.assertEqual(
+            sorted(entry["month"] for entry in term["missing_attendance"]),
+            ["2024-06", "2024-08"],
+        )
+        self.assertEqual(
+            {entry["section_name"] for entry in term["missing_attendance"]},
+            {self.section.name},
+        )
+
+    def test_every_import_dataset_is_reported_even_with_no_jobs(self):
+        imports = self.services.data_coverage()["latest_imports"]
+        self.assertEqual(
+            {entry["import_type"] for entry in imports},
+            {"students", "grades", "attendance", "guidance_records"},
+        )
+        self.assertEqual([entry["latest_at"] for entry in imports], [None] * 4)
+
+    def test_the_endpoint_is_admin_only_and_names_no_student(self):
+        self.force_auth(self.admin_user)
+        resp = self.client.get(self.URL)
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        self.assertNotIn(self.student_profile.student_id, str(resp.data))
+        self.assertNotIn(str(self.student_profile.id), str(resp.data))
+
+        for user in (self.faculty_user, self.student_user):
+            self.force_auth(user)
+            with self.subTest(user=user.role):
+                self.assertEqual(
+                    self.client.get(self.URL).status_code,
+                    status.HTTP_403_FORBIDDEN,
+                )
+
+    def test_an_anonymous_caller_is_refused(self):
+        self.assertEqual(
+            self.client.get(self.URL).status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
