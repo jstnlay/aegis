@@ -3,9 +3,12 @@
 **Status:** implemented and verified. Workstreams A–G (report templates, term
 filter, attendance explorer, shared target picker, chatbot hidden during
 assessments, 6.3.3 performance-aware resources, 6.3.4 intervention strategies)
-are built with tests. The 6.3.4 strategy table still needs the Guidance wording
-review noted in §12.3 before release. "Low data" is handled by imported terms
-plus the honest UI, not by a trend claim.
+are built with tests. Release notes: the 6.3.4 strategy steps are the reviewed
+table, with two wordings — deterministic, and an optional assistant reword from
+a de-identified summary (§12.3); report totals print as a top overview. The
+6.3.4 strategy table still needs the Guidance wording review noted in §12.3
+before release. "Low data" is handled by imported terms plus the honest UI, not
+by a trend claim.
 
 **Source:** `REVISIONS-NATIN-AFTER-DEFENSE.md`
 
@@ -30,7 +33,7 @@ concern raised by Ma'am Sheila.
 | D5 | Assessment target selection becomes one shared picker used by guidance and faculty. | Both pages have the same problem. Two copies of filter/sort/select-all logic would drift. |
 | D6 | The chatbot is hidden on the student assessment route. A persisted "attempt in progress" lock is a separate decision. | The small change satisfies the visible requirement. A global lock needs draft autosave, or a student loses answers when leaving the page. |
 | D7 | The 6.3.3 resource answer uses the existing recommendation engine first, then the CMS keyword lookup. | `ai_engine.recommender` already ranks approved learning items from grades and attendance. The chatbot simply does not call it today. |
-| D8 | The 6.3.4 intervention answer is deterministic and counselor-only. No student record is sent to Gemini for this intent. | A wrong or invented intervention is a safeguarding problem. The existing flag-suggestion path already uses a fixed fallback table; this reuses that principle. |
+| D8 | The 6.3.4 intervention answer is deterministic and counselor-only: the reviewed step table decides *which* steps a student's records justify, and the reply text is never model-written. The steps may optionally be *reworded* by Gemini from a de-identified summary (counts, a risk level and subject names only — no name, student number, note text or date), with `source` labelling which wording was used and the deterministic text as the fallback. | A wrong or invented intervention is a safeguarding problem, so the model is never allowed to choose or add a step. It may only phrase a step the reviewed table already justified, and it receives no identifying record. The existing flag-suggestion path already uses this Gemini-with-fixed-fallback principle; this reuses it. |
 | D9 | "Low data" is treated as a data-readiness workstream first, then as a UI honesty rule. | More sample terms must be imported. The UI must also stop implying a trend when only one month exists. |
 
 ---
@@ -683,8 +686,13 @@ Rules:
     one;
 - every strategy carries the pattern that triggered it. No pattern, no
   strategy;
-- never diagnose, never write to the database, never send student records to
-  Gemini;
+- never diagnose, never write to the database;
+- the step set is fixed. Two wordings may be produced: the deterministic reason
+  filled from the recorded values, and an optional assistant reword built from
+  the de-identified summary `_gemini_evidence` (counts, risk level and subject
+  names only). The model may reword a step, never add one, and never receives a
+  name, student number, note text or date. `source` reports which wording was
+  used: `"gemini"` or `"deterministic"`;
 - if the student has no open risk and no weak pattern, say so and do not
   manufacture a plan.
 
@@ -724,6 +732,13 @@ structured card.
 
 Add a guidance starter prompt: "Recommend an intervention for a student".
 
+The same wording is available on Guidance > Intervention Strategies for one
+student at a time: each card carries a "Draft wording with AI" action that calls
+`POST /guidance/intervention-strategies/{student}/draft/` and swaps in the
+assistant's reasons, labelled with `source`. It is a per-click request, not a
+per-row one, so opening the list never costs a model call; the list itself stays
+on the deterministic wording. "Use reviewed wording" restores it.
+
 ### 9.4 Acceptance
 
 - Guidance can ask for a student by name or number and get strategies tied to
@@ -733,8 +748,9 @@ Add a guidance starter prompt: "Recommend an intervention for a student".
 - A student with no data gets an honest "not enough recorded patterns" reply.
 - Nothing is written; the counselor still creates the intervention through the
   normal page.
-- No student name, grade, note or attendance value is sent to Gemini for this
-  intent.
+- No student name, student number, note text or date is sent to Gemini for this
+  intent. A reworded step receives only the counts, the risk level and the
+  subject names, and the reply text is never model-written.
 
 ### 9.5 Tests
 
@@ -848,6 +864,25 @@ The 6.3.4 strategy table must be reviewed by Guidance before it ships. The plan
 uses categories, not final sentences. A counselor-approved table is the
 safeguard that keeps the assistant from inventing clinical advice.
 
+Two wordings exist for the same reviewed steps (see D8 and §9.2):
+
+- **Deterministic** — each step's reason is filled in from the student's own
+  recorded values. This is the authority and the fallback, and it is what the
+  Guidance > Intervention Strategies list always renders.
+- **Assistant reword** — an optional wording, requested per student from the
+  chat or the "Draft wording with AI" button on that list. The payload is built
+  only by `interventions._gemini_evidence`: pattern kinds, a risk level, subject
+  names and counts. No name, student number, note text or date leaves the
+  server. The model may reword a step's reason, never choose or add a step, and
+  the response carries `source: "gemini"` when its wording was used. When the
+  assistant is unavailable or fails, the deterministic wording is returned and
+  `source` is `"deterministic"`.
+
+Because the reworded path sends child-performance counts even without a name,
+the school should confirm that this de-identified summary is acceptable for
+this intent; if the posture must be "nothing leaves the server", turn the
+assistant wording off (the deterministic path is complete on its own).
+
 ---
 
 ## 13. Non-goals
@@ -856,7 +891,9 @@ safeguard that keeps the assistant from inventing clinical advice.
   reports, not a new forms engine.
 - Editing report templates from the admin UI. Templates are code, reviewed and
   versioned with the app.
-- Sending student records to an LLM for intervention advice.
+- Sending identifying student records to an LLM. The 6.3.4 assistant wording
+  sends a de-identified summary only (counts, risk level, subject names); a
+  name, student number, note text or date never leaves the server.
 - Persisting chatbot transcripts. The current transcript is discarded on close.
 - Fixing the paper document's spacing and punctuation. That needs the annotated
   paper copy and is a separate content task.
@@ -870,10 +907,10 @@ safeguard that keeps the assistant from inventing clinical advice.
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
 | Low data remains after import | The monthly trend still looks flat | Phase 0 coverage check; low-data notice in the chart |
-| Custom PDF writer becomes hard to lay out | Report work overruns | Keep the shell simple: letterhead, table, totals, signatures. No pixel-perfect forms. |
+| Custom PDF writer becomes hard to lay out | Report work overruns | Keep the shell simple: letterhead, table, overview, signatures. No pixel-perfect forms. |
 | Term filter changes export counts | A user thinks rows disappeared | Show the selected term in the file metadata and on the Reports card |
 | Select-all targets too many students | A teacher assigns an assessment school-wide by mistake | Select only filtered rows; label the count; provide clear all |
-| Chatbot intervention advice is wrong | Safeguarding risk | Fixed table, reason per strategy, no diagnosis, no writes, guidance-only |
+| Chatbot intervention advice is wrong | Safeguarding risk | Fixed step table, reason per strategy, no diagnosis, no writes, guidance-only. The assistant may reword a step but never choose or add one, from a de-identified summary only |
 | Student leaves assessment and uses the chatbot elsewhere | The anti-cheat intent is only partly met | Accepted scope: route hide only (§12.1); global lock deferred |
 | Guidance student directory lacks section data | Section filter cannot ship | Add section/grade to the server directory first |
 | The sample is not the school's official layout | Rework | Confirmed structure-only (§12.2); DepEd pixel-perfect forms stay out of scope |
