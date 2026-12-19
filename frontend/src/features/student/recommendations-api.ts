@@ -35,6 +35,11 @@ export interface Recommendation {
   /** Present on CF rows; the content-based path does not set it per item. */
   method?: string
   reason: string
+  /**
+   * Safe openable link: the item's authored http(s) URL, or a DepEd LR Portal
+   * search when it has none. Always present on the HTTP payload.
+   */
+  url?: string
 }
 
 export interface StudentRecommendations {

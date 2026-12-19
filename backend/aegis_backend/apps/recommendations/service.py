@@ -20,6 +20,7 @@ def student_recommendations(student) -> dict[str, Any]:
     content-based fallback; their interaction history drives CF first.
     """
     from apps.cms.models import LearningItem, StudentInteraction
+    from apps.cms.resource_links import learning_item_url
     from ai_engine.recommender import explain_recommendations, recommend
     from ai_engine.resolver import extract_academic_needs
 
@@ -41,7 +42,7 @@ def student_recommendations(student) -> dict[str, Any]:
     # offline benchmark code that supplies its own item list.
     learning_items = [
         item
-        for item in LearningItem.objects.select_related("subject")
+        for item in LearningItem.objects.select_related("subject", "grade_level")
         if item.is_recommendation_eligible
     ]
 
@@ -64,6 +65,15 @@ def student_recommendations(student) -> dict[str, Any]:
     result["recommendations"] = explain_recommendations(
         result["recommendations"], method=result["method"], needs=needs
     )
+
+    # Every row must be openable, not only readable: attach the same safe
+    # http(s)-or-DepEd-search link the chatbot uses. The item objects are
+    # already in memory, so this costs no extra query.
+    items_by_id = {str(item.id): item for item in learning_items}
+    for row in result["recommendations"]:
+        item = items_by_id.get(str(row.get("learning_item_id")))
+        row["url"] = learning_item_url(item) if item is not None else ""
+
     result["needs"] = needs
 
     # The UI needs a durable saved marker, not only the POST acknowledgement.

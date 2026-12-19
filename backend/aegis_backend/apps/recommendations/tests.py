@@ -372,6 +372,35 @@ class ImportedPerformanceRecommendationTest(RecommendationsTestBase):
         )
         self.assertIn("Mathematics average 62.0 below target", rows[0]["reason"])
 
+    def test_every_recommendation_is_openable(self):
+        self._auth(self.student_user)
+
+        response = self.client.get(
+            f"/api/v1/recommendations/students/{self.student.id}/"
+        )
+
+        rows = response.data["data"]["recommendations"]
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertTrue(
+                row["url"].startswith("https://lrmds.deped.gov.ph/search?"),
+                row["url"],
+            )
+
+    def test_authored_url_is_used_when_present(self):
+        self.math_item.url = "https://example.test/fractions-refresher"
+        self.math_item.save(update_fields=["url"])
+        self._auth(self.student_user)
+
+        response = self.client.get(
+            f"/api/v1/recommendations/students/{self.student.id}/"
+        )
+
+        rows = response.data["data"]["recommendations"]
+        self.assertEqual(
+            rows[0]["url"], "https://example.test/fractions-refresher"
+        )
+
 
 class StudentInteractionWriteTest(RecommendationsTestBase):
     """

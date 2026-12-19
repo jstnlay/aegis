@@ -41,6 +41,7 @@ function recommendationPayload() {
             topic: "Algebra",
             relevance_score: 4,
             reason: "Mathematics average 62.0 below target",
+            url: "https://example.test/guided-study",
           },
         ],
         saved_item_ids: [] as string[],
@@ -123,5 +124,23 @@ describe("RecommendationsCard interaction buttons", () => {
 
     expect(await screen.findByRole("dialog")).toBeInTheDocument()
     expect(mockedPost).not.toHaveBeenCalled()
+  })
+
+  it("links a recommendation to its openable resource", async () => {
+    renderCard()
+
+    const link = await screen.findByRole("link", { name: /open/i })
+    expect(link).toHaveAttribute("href", "https://example.test/guided-study")
+    expect(link).toHaveAttribute("target", "_blank")
+  })
+
+  it("never links a non-http url", async () => {
+    const payload = recommendationPayload()
+    payload.data.data.recommendations[0]!.url = "javascript:alert(1)"
+    mockedGet.mockResolvedValue(payload as never)
+    renderCard()
+
+    await screen.findByRole("button", { name: /^view$/i })
+    expect(screen.queryByRole("link", { name: /open/i })).toBeNull()
   })
 })

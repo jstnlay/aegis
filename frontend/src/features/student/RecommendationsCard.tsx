@@ -1,4 +1,11 @@
-import { BookMarked, BookmarkCheck, Eye, Lightbulb, Save } from "lucide-react"
+import {
+  BookMarked,
+  BookmarkCheck,
+  ExternalLink,
+  Eye,
+  Lightbulb,
+  Save,
+} from "lucide-react"
 import { useId, useState } from "react"
 
 import { Badge } from "@/components/ui/badge"
@@ -225,6 +232,18 @@ export function RecommendationsCard({
                     ? "Saved"
                     : "Save for later"}
                 </Button>
+                {recommendationUrl(viewingItem) ? (
+                  <Button asChild variant="outline">
+                    <a
+                      href={recommendationUrl(viewingItem) ?? undefined}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      <ExternalLink aria-hidden="true" />
+                      Open resource
+                    </a>
+                  </Button>
+                ) : null}
                 <DialogClose asChild>
                   <Button type="button" variant="outline">
                     Close
@@ -244,6 +263,18 @@ const METHOD_EXPLANATION: Record<"cf" | "content_based", string> = {
   content_based: "Matched to your grades and attendance.",
 }
 
+/**
+ * The openable link for a recommendation, or null when it is not a public
+ * http(s) URL. The backend already prefers an authored URL and falls back to a
+ * DepEd LR Portal search, but the href is re-checked here so a stored value
+ * can never become a `javascript:` link in the DOM.
+ */
+function recommendationUrl(item: Recommendation): string | null {
+  const url = item.url?.trim()
+  if (!url || !/^https?:\/\//i.test(url)) return null
+  return url
+}
+
 function RecommendationRow({
   item,
   isSaved,
@@ -257,6 +288,7 @@ function RecommendationRow({
   onSave: () => void
   disabled: boolean
 }) {
+  const url = recommendationUrl(item)
   return (
     <li
       className="student-recommendation-item"
@@ -299,6 +331,14 @@ function RecommendationRow({
             <BookmarkCheck aria-hidden="true" />
             {isSaved ? "Saved" : "Save"}
           </Button>
+          {url ? (
+            <Button asChild size="xs" variant="outline">
+              <a href={url} target="_blank" rel="noreferrer">
+                <ExternalLink aria-hidden="true" />
+                Open
+              </a>
+            </Button>
+          ) : null}
         </div>
       </div>
     </li>
