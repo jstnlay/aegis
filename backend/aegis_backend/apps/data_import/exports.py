@@ -316,6 +316,23 @@ def _ordered_students(qs):
     )
 
 
+def _ordered_guidance_records(qs):
+    """Alphabetize counseling rows by student name, then their session time.
+
+    The old order was date-first, so one student's rows appeared in several
+    places through the file. The report reader looks up a student by name, so
+    the name is the primary key; the date and time are the tie-breakers, which
+    keeps identical DB state producing identical output.
+    """
+    return qs.order_by(
+        "student__user__last_name",
+        "student__user__first_name",
+        "student__student_id",
+        "session_date",
+        "session_time",
+    )
+
+
 def _grades_queryset_for(user):
     """Build a server-authorized Grade queryset for the given user."""
     qs = Grade.objects.select_related(
@@ -411,10 +428,8 @@ def _guidance_record_queryset():
     """
     from apps.guidance.models import ConsultationRecord
 
-    return (
-        ConsultationRecord.objects.all()
-        .select_related("student__user")
-        .order_by("session_date", "session_time", "student__student_id")
+    return _ordered_guidance_records(
+        ConsultationRecord.objects.all().select_related("student__user")
     )
 
 
@@ -653,10 +668,11 @@ def render_xlsx(export_type, rows, columns=None, template=None, context=None):
     Render an ordered XLSX payload as a formatted school report.
 
     The sheet carries the letterhead, title, scope and prepared/generated
-    metadata above a human-labelled, banded table, and a totals strip with
-    signature lines below it. The header stays frozen and filterable, the
-    print setup is landscape fit-to-width with repeating titles, and gridlines
-    are hidden so the page reads as a document rather than a raw worksheet.
+    metadata above a top overview line ("238 STUDENTS") and a human-labelled,
+    banded table, with signature lines below it. The header stays frozen and
+    filterable, the print setup is landscape fit-to-width with repeating
+    titles, and gridlines are hidden so the page reads as a document rather
+    than a raw worksheet.
     """
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -730,6 +746,18 @@ def render_xlsx(export_type, rows, columns=None, template=None, context=None):
         color=muted,
     )
 
+    # The overview sits directly above the table, under the metadata block:
+    # the reader sees the figures ("238 STUDENTS") before any row, and the
+    # header/freeze rows below it are unchanged.
+    overview = " · ".join(summary_lines(export_type, rows))
+    merged(6, overview, bold=True, size=9.5, color=ink, fill=summary_bg, height=17)
+    ws.cell(row=6, column=1).border = Border(
+        left=Side(style="thick", color=accent), top=thin, bottom=thin
+    )
+    ws.cell(row=6, column=1).alignment = Alignment(
+        horizontal="left", vertical="center"
+    )
+
     header_row = 7
     ws.row_dimensions[header_row].height = 28
     for index, label in enumerate(labels, start=1):
@@ -781,25 +809,7 @@ def render_xlsx(export_type, rows, columns=None, template=None, context=None):
             8, min(44, round(weight / total_weight * 190))
         )
 
-    summary = summary_lines(export_type, rows)
-    summary_row = last_data_row + 2
-    for offset, line in enumerate(summary):
-        merged(
-            summary_row + offset,
-            line,
-            bold=offset == 0,
-            size=9.5 if offset == 0 else 9,
-            fill=summary_bg,
-            height=17,
-        )
-        ws.cell(row=summary_row + offset, column=1).border = Border(
-            left=Side(style="thick", color=accent), top=thin, bottom=thin
-        )
-        ws.cell(row=summary_row + offset, column=1).alignment = Alignment(
-            horizontal="left", vertical="center"
-        )
-
-    signature_row = summary_row + len(summary) + 2
+    signature_row = last_data_row + 2
     left_label, right_label = template.signature_labels
     # Two non-overlapping halves. A narrow sheet (four columns) splits 2/2, a
     # wide one splits down the middle; openpyxl refuses to write over a merged
@@ -1115,6 +1125,42 @@ def render_pdf(export_type, rows, columns=None, template=None, context=None):
             )
         )
 
+        # Overview strip: the figures ("238 STUDENTS") print above the table on
+        # every page, so a reader sees the totals before the first row instead
+        # of after the last.
+        overview = " · ".join(summary)
+        if overview:
+            overview_bottom = table_top + 4
+            overview_height = 18
+            commands.append(
+                _pdf_rect(
+                    margin,
+                    overview_bottom,
+                    content_width,
+                    overview_height,
+                    fill=_PDF_SUMMARY_BG,
+                )
+            )
+            commands.append(
+                _pdf_rect(
+                    margin,
+                    overview_bottom,
+                    3,
+                    overview_height,
+                    fill=_PDF_ACCENT,
+                )
+            )
+            commands.append(
+                _pdf_string(
+                    overview,
+                    margin + 11,
+                    overview_bottom + 5.5,
+                    9.5,
+                    font="F2",
+                    color=_PDF_INK,
+                )
+            )
+
         # Table header band.
         header_y = table_top - table_header_height
         commands.append(
@@ -1204,43 +1250,10 @@ def render_pdf(export_type, rows, columns=None, template=None, context=None):
             row_top -= row_height
 
         if last_page:
-            # Totals strip directly under the table so a short report does not
-            # leave a page of empty space between the figures and the rows.
-            summary_height = 10 + len(summary) * 11
-            summary_top = max(last_page_bottom, row_top - 16)
-            summary_bottom = summary_top - summary_height
-            commands.append(
-                _pdf_rect(
-                    margin,
-                    summary_bottom,
-                    content_width,
-                    summary_height,
-                    fill=_PDF_SUMMARY_BG,
-                )
-            )
-            commands.append(
-                _pdf_rect(
-                    margin,
-                    summary_bottom,
-                    3,
-                    summary_height,
-                    fill=_PDF_ACCENT,
-                )
-            )
-            for offset, line in enumerate(summary):
-                commands.append(
-                    _pdf_string(
-                        line,
-                        margin + 11,
-                        summary_top - 15 - offset * 11,
-                        9 if offset == 0 else 8.4,
-                        font="F2" if offset == 0 else "F1",
-                        color=_PDF_INK,
-                    )
-                )
-
+            # Signatures only: the overview strip prints above the table on
+            # every page, so the last page no longer repeats the figures.
             left_label, right_label = template.signature_labels
-            signature_y = max(58, summary_bottom - 50)
+            signature_y = 96
             column_width = content_width / 2 - 14
             for label, column_x in (
                 (left_label, margin),
@@ -1354,13 +1367,28 @@ def build_export_payload(
     return render_xlsx(export_type, rows, columns, template, context)
 
 
+def assert_within_row_cap(qs):
+    """
+    Raise EXPORT_TOO_LARGE when a queryset exceeds the row cap.
+
+    Called on the *filtered* queryset, not the whole authorized scope: a
+    caller who narrowed to one student or one term is entitled to the file even
+    when the school-wide scope is over the cap.
+    """
+    if qs.count() > MAX_EXPORT_ROWS:
+        raise ExportError(
+            ExportErrorCode.EXPORT_TOO_LARGE,
+            f"The export exceeds the maximum of {MAX_EXPORT_ROWS} rows.",
+        )
+
+
 def export_queryset_for(export_type, user):
     """
     Return the server-authorized, ordered queryset for an export kind+user.
 
     Raises ExportError with PERMISSION_DENIED when the role is not authorized
-    for the kind, and EXPORT_TOO_LARGE when the authorized scope exceeds the
-    row cap.
+    for the kind. The row cap is checked by the caller, after any filter, with
+    ``assert_within_row_cap``.
     """
     if export_type == ExportType.GRADES:
         qs = _grades_queryset_for(user)
@@ -1396,9 +1424,4 @@ def export_queryset_for(export_type, user):
             "Unsupported export kind.",
         )
 
-    if qs.count() > MAX_EXPORT_ROWS:
-        raise ExportError(
-            ExportErrorCode.EXPORT_TOO_LARGE,
-            f"The export exceeds the maximum of {MAX_EXPORT_ROWS} rows.",
-        )
     return qs

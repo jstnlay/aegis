@@ -40,6 +40,7 @@ from .constants import (
 from .csv_pipeline import CsvValidationError, validate_raw_csv
 from .exports import (
     ExportError,
+    assert_within_row_cap,
     build_content_disposition,
     build_export_payload,
     columns_for,
@@ -494,6 +495,7 @@ class ExportViewMixin(APIView):
         still gets the intersection of the filter and their own scope.
         """
         self._report_term = None
+        self._report_student_id = None
 
         if self.export_type == ExportType.GRADES:
             filters = (
@@ -506,6 +508,27 @@ class ExportViewMixin(APIView):
                 if not value:
                     continue
                 qs = qs.filter(**{lookup: self._parse_uuid(param, value)})
+
+        # Optional student narrowing by the human student number (the roster
+        # `student_id`, not the profile UUID). It intersects with the caller's
+        # authorized queryset, so it can only narrow, never widen, access.
+        student_lookup = {
+            ExportType.GRADES: "student__student_id__iexact",
+            ExportType.ATTENDANCE: "student__student_id__iexact",
+            ExportType.STUDENTS: "student_id__iexact",
+            ExportType.ADVISORY: "student_id__iexact",
+            ExportType.GUIDANCE_RECORDS: "student__student_id__iexact",
+        }
+        student_value = (self._param("student_id") or "").strip()
+        if student_value:
+            lookup = student_lookup.get(self.export_type)
+            if lookup is None:
+                raise ExportError(
+                    ExportErrorCode.INVALID_FILTER,
+                    "This export does not support a student filter.",
+                )
+            qs = qs.filter(**{lookup: student_value})
+            self._report_student_id = student_value
 
         term_value = self._param("term_id")
         if not term_value:
@@ -555,14 +578,20 @@ class ExportViewMixin(APIView):
     def _scope_label(self):
         term = getattr(self, "_report_term", None)
         if term is not None:
-            return f"{term.name} · {term.academic_year}"
-        if self.export_type in (
+            scope = f"{term.name} · {term.academic_year}"
+        elif self.export_type in (
             ExportType.GRADES,
             ExportType.ATTENDANCE,
             ExportType.GUIDANCE_RECORDS,
         ):
-            return "All terms in scope"
-        return "All records in scope"
+            scope = "All terms in scope"
+        else:
+            scope = "All records in scope"
+
+        student = getattr(self, "_report_student_id", None)
+        if student:
+            scope = f"{scope} · Student {student}"
+        return scope
 
     def get(self, request, *args, **kwargs):
         file_format = (self._param("file_format") or "").lower()
@@ -612,6 +641,10 @@ class ExportViewMixin(APIView):
 
         try:
             qs = self._apply_filters(qs)
+            # The cap is a guard on the file the caller is about to receive, so
+            # it is measured after filtering: a student or term filter can bring
+            # an over-cap school-wide scope back inside the limit.
+            assert_within_row_cap(qs)
         except ExportError as exc:
             return self._export_error(exc)
 

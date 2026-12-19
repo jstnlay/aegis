@@ -35,6 +35,7 @@ import {
   type ImportJobSummary,
   type ImportType,
 } from "@/features/admin/api"
+import { useTermFilter } from "@/features/terms/TermFilter"
 import { normalizeApiError } from "@/lib/error"
 import type { ExportFormat, ExportSchema } from "@/lib/export"
 
@@ -436,16 +437,20 @@ const EXPORTS: readonly {
   kind: ExportKind
   label: string
   description: string
+  /** Grades, attendance and counseling rows can be narrowed to one term. */
+  termAware?: boolean
 }[] = [
   {
     kind: "grades",
     label: "Grades",
     description: "Every grade record in scope, with its subject and period.",
+    termAware: true,
   },
   {
     kind: "attendance",
     label: "Attendance",
     description: "Every attendance record in scope.",
+    termAware: true,
   },
   {
     kind: "students",
@@ -457,20 +462,27 @@ const EXPORTS: readonly {
     label: "Guidance records",
     description:
       "Counseling session records, in the re-importable schema. Administrators only.",
+    termAware: true,
   },
 ]
 
 function ExportsCard() {
+  const { terms, termId } = useTermFilter()
   const [format, setFormat] = useState<ExportFormat>("csv")
   const [schema, setSchema] = useState<ExportSchema>("standard")
+  const [studentId, setStudentId] = useState("")
   const [pendingKind, setPendingKind] = useState<ExportKind | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const run = async (kind: ExportKind) => {
+  const run = async (kind: ExportKind, termAware = false) => {
     setPendingKind(kind)
     setError(null)
     try {
-      await downloadExport(kind, format, schema)
+      const filters: Record<string, string> = {}
+      if (termAware && termId) filters.term_id = termId
+      const student = studentId.trim()
+      if (student) filters.student_id = student
+      await downloadExport(kind, format, schema, filters)
     } catch (caught) {
       setError(normalizeApiError(caught).message)
     } finally {
@@ -520,6 +532,15 @@ function ExportsCard() {
             </SelectContent>
           </Select>
         </div>
+        <div className="space-y-1.5 sm:max-w-xs">
+          <Label htmlFor="export-student">Student ID (optional)</Label>
+          <Input
+            id="export-student"
+            placeholder="Narrow to one student number"
+            value={studentId}
+            onChange={(event) => setStudentId(event.target.value)}
+          />
+        </div>
 
         {error ? <ErrorNote message={error} /> : null}
 
@@ -534,11 +555,18 @@ function ExportsCard() {
                 <p className="text-xs text-muted-foreground">
                   {entry.description}
                 </p>
+                <p className="mt-1 text-xs font-medium text-muted-foreground">
+                  {entry.termAware
+                    ? terms.length > 0 && termId
+                      ? `Term: ${terms.find((term) => term.id === termId)?.name ?? "selected"}`
+                      : "All terms"
+                    : "Not term-scoped"}
+                </p>
               </div>
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => void run(entry.kind)}
+                onClick={() => void run(entry.kind, entry.termAware)}
                 disabled={pendingKind !== null}
               >
                 {pendingKind === entry.kind

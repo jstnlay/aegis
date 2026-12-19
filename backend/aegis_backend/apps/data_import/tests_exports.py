@@ -575,10 +575,10 @@ class ExportFormatTest(ExportApiBase):
         self.assertFalse(ws.sheet_view.showGridLines)
         summary = " ".join(
             str(ws.cell(row=row, column=1).value or "")
-            for row in range(8, ws.max_row + 1)
+            for row in range(1, 7)
         )
-        self.assertIn("Records: 1", summary)
-        self.assertIn("Average score: 90.00", summary)
+        self.assertIn("1 RECORD", summary)
+        self.assertIn("AVERAGE SCORE 90.00", summary)
 
     def test_xlsx_headers_are_display_labels_not_database_keys(self):
         resp = self._get("/api/v1/data-import/exports/grades/", self.admin_user, file_format="xlsx")
@@ -605,19 +605,19 @@ class ExportFormatTest(ExportApiBase):
             "His Care Christian Institute",
             "School-Wide Grade Report",
             "Prepared by: Ad Min",
-            "Records: 1",
-            "Average score: 90.00",
+            "1 RECORD",
+            "AVERAGE SCORE 90.00",
             "Prepared by:",
             "Reviewed by:",
             "Page 1 of 1",
         ):
             self.assertIn(needle, body)
 
-    def test_pdf_totals_strip_is_drawn_after_every_row(self):
-        # A multi-page report must place the totals strip below the last data
-        # row. A full final page once drew the strip at the reserved-band floor
-        # and then kept printing rows underneath it; the content stream shows
-        # the order, so the summary must come after the final row's text.
+    def test_pdf_overview_is_drawn_above_every_row(self):
+        # The overview ("120 RECORDS") must print at the top of the report,
+        # so a reader sees the totals before the first data row. The content
+        # stream preserves the draw order, so the overview text must come
+        # before the first row's text.
         rows = [
             {
                 "student_id": f"S-{index}",
@@ -639,9 +639,9 @@ class ExportFormatTest(ExportApiBase):
         body = payload.decode("latin-1", "replace")
         self.assertGreater(body.count("/Type /Page "), 1)
         self.assertLess(
-            body.index("Rowmark 119"),
-            body.index("Records: 120"),
-            "the totals strip must be drawn after the last data row",
+            body.index("120 RECORDS"),
+            body.index("Rowmark 000"),
+            "the overview must be drawn above the first data row",
         )
 
     def test_stable_expected_headers_grades(self):
@@ -750,6 +750,172 @@ class ExportTermFilterTest(ExportApiBase):
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertEqual(resp.json()["error"]["code"], ExportErrorCode.INVALID_FILTER)
+
+
+class ExportStudentFilterTest(ExportApiBase):
+    """`?student_id=` narrows an export to one student number."""
+
+    def test_grades_export_narrows_to_one_student_number(self):
+        Grade.objects.create(
+            student=self.dom["s1"], subject_assignment=self.dom["sa_own"],
+            grading_period=self.dom["gp"], score=90, letter_grade="A",
+            remarks="ok", encoded_by=self.dom["fp_own"], status="finalized",
+        )
+        Grade.objects.create(
+            student=self.dom["s2"], subject_assignment=self.dom["sa_own"],
+            grading_period=self.dom["gp"], score=70, letter_grade="C",
+            remarks="ok", encoded_by=self.dom["fp_own"], status="finalized",
+        )
+
+        resp = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="csv",
+            student_id="STU-002",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        rows = self._csv_rows(resp)[1:]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], self.dom["s2"].student_id)
+
+    def test_students_export_narrows_to_one_student_number(self):
+        resp = self._get(
+            "/api/v1/data-import/exports/students/",
+            self.admin_user,
+            file_format="csv",
+            student_id="STU-002",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        rows = self._csv_rows(resp)[1:]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], self.dom["s2"].student_id)
+
+    def test_unknown_student_number_yields_the_empty_envelope(self):
+        self._seed_grade()
+        resp = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="csv",
+            student_id="STU-NOPE",
+        )
+        self.assertExportEmpty(resp)
+
+    def test_student_filter_cannot_widen_another_students_scope(self):
+        # Student s1 may read only their own rows, so asking for s2's number
+        # intersects to nothing rather than exposing s2's grade.
+        Grade.objects.create(
+            student=self.dom["s1"], subject_assignment=self.dom["sa_own"],
+            grading_period=self.dom["gp"], score=90, letter_grade="A",
+            remarks="ok", encoded_by=self.dom["fp_own"], status="finalized",
+        )
+        Grade.objects.create(
+            student=self.dom["s2"], subject_assignment=self.dom["sa_own"],
+            grading_period=self.dom["gp"], score=70, letter_grade="C",
+            remarks="ok", encoded_by=self.dom["fp_own"], status="finalized",
+        )
+
+        resp = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.dom["s1"].user,
+            file_format="csv",
+            student_id="STU-002",
+        )
+
+        self.assertExportEmpty(resp)
+
+    def test_scope_label_names_the_filtered_student(self):
+        self._seed_grade()
+        resp = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="pdf",
+            student_id="STU-001",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        body = resp.content.decode("latin-1", "replace")
+        self.assertIn("Student STU-001", body)
+
+    @mock.patch("apps.data_import.exports.MAX_EXPORT_ROWS", 1)
+    def test_the_row_cap_is_measured_after_the_student_filter(self):
+        # Two grades make the school-wide scope over the cap, but one student's
+        # file is inside it. Refusing the narrowed export would make the filter
+        # useless exactly when a big term needs it.
+        for student, score in ((self.dom["s1"], 90), (self.dom["s2"], 70)):
+            Grade.objects.create(
+                student=student, subject_assignment=self.dom["sa_own"],
+                grading_period=self.dom["gp"], score=score, letter_grade="A",
+                remarks="ok", encoded_by=self.dom["fp_own"], status="finalized",
+            )
+
+        whole_scope = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="csv",
+        )
+        self.assertEqual(
+            whole_scope.status_code, status.HTTP_400_BAD_REQUEST
+        )
+        self.assertIn(
+            ExportErrorCode.EXPORT_TOO_LARGE, whole_scope.content.decode("utf-8")
+        )
+
+        narrowed = self._get(
+            "/api/v1/data-import/exports/grades/",
+            self.admin_user,
+            file_format="csv",
+            student_id="STU-001",
+        )
+        self.assertEqual(narrowed.status_code, status.HTTP_200_OK)
+        rows = self._csv_rows(narrowed)[1:]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], self.dom["s1"].student_id)
+
+
+class ExportOrderingTest(ExportApiBase):
+    """Reports read alphabetically by student name, not by record date."""
+
+    def test_guidance_records_are_alphabetical_by_student_name(self):
+        from apps.accounts.models import GuidanceProfile
+        from apps.guidance.models import ConsultationRecord
+
+        counselor = GuidanceProfile.objects.create(
+            user=User.objects.create_user(
+                email="guide_order@test.com", password="pass12345",
+                first_name="Guide", last_name="Order", role="guidance",
+            ),
+            employee_id="GDE-ORD-001",
+        )
+        # s1 is Ana Zulu, s2 is Ben Alpha. Zulu's session is seeded first and
+        # dated earlier, so only the name decides the order.
+        for student, day, note in (
+            (self.dom["s1"], "2025-07-01", "Zulu first in time."),
+            (self.dom["s2"], "2025-07-05", "Alpha later in time."),
+        ):
+            ConsultationRecord.objects.create(
+                student=student,
+                counselor=counselor,
+                session_date=day,
+                session_time="09:00",
+                session_type="individual_counseling",
+                concern_categories=["academic"],
+                session_notes=note,
+                priority_level="low",
+                status="ongoing",
+            )
+
+        resp = self._get(
+            "/api/v1/data-import/exports/guidance-records/",
+            self.admin_user,
+            file_format="csv",
+        )
+
+        self.assertEqual(resp.status_code, status.HTTP_200_OK, resp.content)
+        order = [row[0] for row in self._csv_rows(resp)[1:]]
+        self.assertEqual(
+            order, [self.dom["s2"].student_id, self.dom["s1"].student_id]
+        )
 
 
 # ---------------------------------------------------------------------------

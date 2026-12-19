@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card"
 import { ErrorNote } from "@/components/feedback/Feedback"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   Select,
@@ -144,6 +145,8 @@ export function ReportsPage() {
   // `undefined` follows the global term filter, "all" opts out for a
   // school-wide pull, and a term id pins the download.
   const [selectedTerm, setSelectedTerm] = useState<string | undefined>()
+  // Optional narrowing to one student, by the student number the roster shows.
+  const [studentId, setStudentId] = useState("")
   const [pendingKind, setPendingKind] = useState<ExportKind | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -156,14 +159,13 @@ export function ReportsPage() {
     setPendingKind(report.kind)
     setError(null)
     try {
-      await downloadExport(
-        report.kind,
-        format,
-        "standard",
-        report.termAware && effectiveTerm !== "all"
-          ? { term_id: effectiveTerm }
-          : {}
-      )
+      const filters: Record<string, string> = {}
+      if (report.termAware && effectiveTerm !== "all") {
+        filters.term_id = effectiveTerm
+      }
+      const student = studentId.trim()
+      if (student) filters.student_id = student
+      await downloadExport(report.kind, format, "standard", filters)
     } catch (caught) {
       setError(normalizeApiError(caught).message)
     } finally {
@@ -225,6 +227,19 @@ export function ReportsPage() {
                   <SelectItem value="csv">CSV — raw data</SelectItem>
                 </SelectContent>
               </Select>
+            </div>
+
+            <div className="w-56 space-y-1.5">
+              <Label htmlFor="reports-student">Student ID (optional)</Label>
+              <Input
+                id="reports-student"
+                placeholder="e.g. 2026-00001"
+                value={studentId}
+                onChange={(event) => setStudentId(event.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Narrows every report to one student number.
+              </p>
             </div>
 
             {terms.length > 0 ? (

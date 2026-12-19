@@ -7,8 +7,8 @@ summary and signature labels. Templates are code, reviewed with the app, not
 editable data.
 
 The print layout follows the school's supplied sample (letterhead, title,
-metadata, table, totals, signatures) with school fields. It is deliberately not
-a pixel-perfect DepEd SF2/SF9 form.
+metadata, overview, table, signatures) with school fields. It is deliberately
+not a pixel-perfect DepEd SF2/SF9 form.
 
 Titles are role-aware because the same rows read differently to each caller:
 an administrator downloads the school-wide report, a student downloads their
@@ -189,21 +189,30 @@ def _numeric(value) -> Decimal | None:
         return None
 
 
+def _count_label(count: int, singular: str) -> str:
+    """`1 RECORD` / `2 RECORDS`: a value and its label, read as one metric."""
+    return f"{count} {singular}" if count == 1 else f"{count} {singular}S"
+
+
 def summary_lines(export_type: str, rows: list[dict]) -> list[str]:
     """
-    Build the totals block from the rows that are actually being printed.
+    Build the overview line printed at the TOP of the XLSX/PDF report.
 
-    Every figure is derived from the same rows as the table, so the total can
-    never describe a different query. A missing value stays missing: a blank
-    grade average is reported as "not scored", never as 0.00.
+    Uppercase and value-first ("238 STUDENTS") so the figure reads as a label
+    before the eye reaches the table. Every figure comes from the same rows as
+    the table, so it can never describe a different query. A missing value
+    stays missing: a blank grade average is "NO SCORED GRADES", never 0.00.
+    CSV keeps the raw rows and carries no summary at all.
     """
     count = len(rows)
     if export_type == ExportType.GRADES:
         scores = [n for n in (_numeric(r.get("score")) for r in rows) if n is not None]
         if scores:
             average = sum(scores) / len(scores)
-            return [f"Records: {count} · Average score: {average:.2f}"]
-        return [f"Records: {count} · No scored grades in this scope"]
+            return [
+                f"{_count_label(count, 'RECORD')} · AVERAGE SCORE {average:.2f}"
+            ]
+        return [f"{_count_label(count, 'RECORD')} · NO SCORED GRADES"]
 
     if export_type == ExportType.ATTENDANCE:
         present = sum(1 for r in rows if r.get("status") == "present")
@@ -211,11 +220,11 @@ def summary_lines(export_type: str, rows: list[dict]) -> list[str]:
         absent = sum(1 for r in rows if r.get("status") == "absent")
         total = present + late + absent
         if not total:
-            return [f"Records: {count}"]
+            return [_count_label(count, "RECORD")]
         rate = (present + late) / total * 100
         return [
-            f"Records: {count} · Present: {present} · Late: {late} · "
-            f"Absent: {absent} · Attendance rate: {rate:.1f}%"
+            f"{_count_label(count, 'RECORD')} · PRESENT {present} · LATE {late} "
+            f"· ABSENT {absent} · RATE {rate:.1f}%"
         ]
 
     if export_type == ExportType.ADVISORY:
@@ -226,13 +235,16 @@ def summary_lines(export_type: str, rows: list[dict]) -> list[str]:
         ]
         if averages:
             average = sum(averages) / len(averages)
-            return [f"Students: {count} · Class grade average: {average:.2f}"]
-        return [f"Students: {count} · No scored grades in this scope"]
+            return [
+                f"{_count_label(count, 'STUDENT')} · CLASS GRADE AVERAGE "
+                f"{average:.2f}"
+            ]
+        return [f"{_count_label(count, 'STUDENT')} · NO SCORED GRADES"]
 
     if export_type == ExportType.STUDENTS:
-        return [f"Students: {count}"]
+        return [_count_label(count, "STUDENT")]
 
-    return [f"Entries: {count}"]
+    return [_count_label(count, "ENTRY")]
 
 
 def report_context(
