@@ -1055,6 +1055,15 @@ class ChatbotInterventionStrategyTest(ChatbotAPIBase):
             plan["strategies"][0]["owner"], "Guidance counselor"
         )
         self.assertEqual(plan["strategies"][0]["timeframe"], "Within 7 days")
+        # The wording is filled in from the rows, not from a template, so the
+        # counselor reads the actual counts and subject average back.
+        by_pattern = {s["pattern"]: s for s in plan["strategies"]}
+        self.assertIn("high risk alert open", by_pattern["risk+attendance"]["reason"])
+        self.assertIn(
+            "2 recorded absence(s)", by_pattern["risk+attendance"]["reason"]
+        )
+        self.assertIn("2 recorded absence(s) and 1 late(s)", by_pattern["attendance"]["reason"])
+        self.assertIn("Mathematics 60", by_pattern["academic"]["reason"])
         self.assertIn("Chat Student", resp.data["reply"])
         self.assertIn("Goal:", resp.data["reply"])
         self.assertIn("Guidance counselor", resp.data["reply"])
@@ -1184,7 +1193,7 @@ class ChatbotInterventionStrategyTest(ChatbotAPIBase):
         )
         self.assertEqual(before, counts())
 
-    def test_no_student_record_reaches_gemini(self):
+    def test_the_reply_model_never_answers_this_intent(self):
         from apps.chatbot import pipeline
 
         self._weak_math_grade()
@@ -1202,4 +1211,112 @@ class ChatbotInterventionStrategyTest(ChatbotAPIBase):
         self.assertIn(
             ChatIntent.ASK_INTERVENTION_STRATEGY,
             pipeline.DETERMINISTIC_ONLY_INTENTS,
+        )
+
+    def test_the_deterministic_plan_is_the_default(self):
+        self._weak_math_grade()
+
+        resp = self.post_message(
+            "Recommend an intervention for Chat Student", self.guidance_user
+        )
+
+        plan = resp.data["data"]["intervention_recommendations"]
+        self.assertEqual(plan["source"], "deterministic")
+        self.assertTrue(
+            all(s["source"] == "deterministic" for s in plan["strategies"])
+        )
+        self.assertNotIn("drafted by the assistant", resp.data["reply"])
+
+    def test_gemini_words_the_steps_without_sending_the_record(self):
+        from apps.chatbot import interventions
+
+        self._weak_math_grade()
+        self._attendance(["absent", "absent", "late"])
+        self._alert()
+        self._behavior("warning")
+
+        captured = {}
+
+        def fake_generate_json(*, prompt, schema, system_instruction):
+            captured["prompt"] = prompt
+            captured["schema"] = schema
+            return {
+                "strategies": [
+                    {
+                        "rule": "risk",
+                        "reason": "the alert is open and 2 absences are recorded",
+                    },
+                    # A rule the records did not justify: dropped, not added.
+                    {
+                        "rule": "existing_intervention",
+                        "reason": "there is an active plan",
+                    },
+                ]
+            }
+
+        with mock.patch.object(interventions, "gemini_client") as fake_gemini:
+            fake_gemini.configured.return_value = True
+            fake_gemini.generate_json.side_effect = fake_generate_json
+            resp = self.post_message(
+                "Recommend an intervention for Chat Student", self.guidance_user
+            )
+
+        plan = resp.data["data"]["intervention_recommendations"]
+        self.assertEqual(plan["source"], "gemini")
+        by_rule = {s["rule"]: s for s in plan["strategies"]}
+
+        # Gemini reworded the reason, not the reviewed title or logistics.
+        self.assertEqual(by_rule["risk"]["source"], "gemini")
+        self.assertEqual(
+            by_rule["risk"]["reason"],
+            "the alert is open and 2 absences are recorded",
+        )
+        self.assertEqual(
+            by_rule["risk"]["title"], "Same-week check-in and family contact"
+        )
+        self.assertEqual(by_rule["risk"]["owner"], "Guidance counselor")
+        self.assertEqual(by_rule["risk"]["timeframe"], "Within 7 days")
+        # A rule with no Gemini reason keeps the deterministic wording.
+        self.assertEqual(
+            by_rule["academic_referral"]["source"], "deterministic"
+        )
+
+        # The step set is unchanged: Gemini cannot add a rule.
+        self.assertEqual(
+            {s["rule"] for s in plan["strategies"]},
+            {"risk", "attendance", "academic_referral", "academic_tutoring",
+             "behavior_contract", "behavior_follow_up"},
+        )
+        self.assertIn("drafted by the assistant", resp.data["reply"])
+
+        # What left the server: counts and a subject name only.
+        prompt = captured["prompt"]
+        self.assertIn("high", prompt)
+        self.assertIn("2 absence(s)", prompt)
+        self.assertIn("Mathematics", prompt)
+        for secret in (
+            "Chat Student",
+            "CHAT001",
+            "Observed in class.",
+            "Chat Counselor",
+        ):
+            self.assertNotIn(secret, prompt)
+
+    def test_gemini_failure_keeps_the_deterministic_plan(self):
+        from apps.chatbot import interventions
+
+        self._weak_math_grade()
+
+        with mock.patch.object(interventions, "gemini_client") as fake_gemini:
+            fake_gemini.configured.return_value = True
+            fake_gemini.generate_json.side_effect = RuntimeError("boom")
+            resp = self.post_message(
+                "Recommend an intervention for Chat Student", self.guidance_user
+            )
+
+        plan = resp.data["data"]["intervention_recommendations"]
+        self.assertEqual(plan["source"], "deterministic")
+        self.assertTrue(plan["strategies"])
+        self.assertIn(
+            "Mathematics 60", plan["strategies"][0]["reason"]
         )

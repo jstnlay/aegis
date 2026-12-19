@@ -1161,10 +1161,16 @@ def _deterministic_reply(user, intent: ChatIntent, entities, context, data=None)
             )
             goal = plan.get("goal")
             goal_line = f" Goal: {goal}" if goal else ""
+            drafted = (
+                " The step wording was drafted by the assistant: review it "
+                "before saving."
+                if plan.get("source") == "gemini"
+                else ""
+            )
             return (
                 f"For {name}, the patterns are: {_join_details(patterns)}."
                 f"{goal_line} Consider:\n{numbered}\nNothing is saved: create "
-                "the plan in Guidance > Interventions if it fits."
+                f"the plan in Guidance > Interventions if it fits.{drafted}"
             )
         if data.get("intervention_ambiguous"):
             return (
@@ -1474,8 +1480,11 @@ def handle_message(
         if summary is not None:
             data["school_summary"] = summary
     elif intent == ChatIntent.ASK_INTERVENTION_STRATEGY and user.role == "guidance":
-        # 6.3.4. The strategy table is fixed and the records never leave the
-        # server: no name, grade, note or attendance value is sent to Gemini.
+        # 6.3.4. The steps come from the reviewed table. The chat path may let
+        # Gemini reword them for this one student; the payload is the
+        # de-identified summary built in `interventions._gemini_evidence`, and
+        # the deterministic wording is the fallback. No name, student number,
+        # grade value, note text or date leaves the server.
         from apps.chatbot.interventions import (
             resolve_student,
             student_intervention_plan,
@@ -1485,7 +1494,7 @@ def handle_message(
         target, status = resolve_student(message)
         if status == "found":
             data["intervention_recommendations"] = student_intervention_plan(
-                target
+                target, use_gemini=True
             )
         elif status == "ambiguous":
             data["intervention_ambiguous"] = True

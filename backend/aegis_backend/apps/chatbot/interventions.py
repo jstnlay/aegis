@@ -2,17 +2,22 @@
 Deterministic intervention strategies for a guidance counselor (6.3.4).
 
 This module proposes next steps; it never writes to the database and never sends
-a student name, grade, note or attendance value to Gemini. Every strategy carries
-the pattern that triggered it, and a student with no recorded pattern gets no
-manufactured plan.
+an identifying value to Gemini. Every strategy carries the pattern that
+triggered it, and a student with no recorded pattern gets no manufactured plan.
 
-The strategy table is fixed and reviewed by Guidance. It is deliberately not
-generated: a language model asked to advise on a real child's records is not a
-boundary this system needs to cross to be useful.
+The steps and their plan logistics are fixed and reviewed by Guidance. Two
+wordings are available, mirroring the assessment feature: the deterministic one
+fills each step's reason from the student's own recorded values, and the
+optional Gemini one asks the assistant to reword those same steps from a
+de-identified summary (counts, levels and subject names - never a name, a
+student number, a note text or a date). Gemini may reword a step, never add one,
+and the deterministic wording is the fallback when it fails. ``source`` says
+which was used so a surface can label it.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import Any
 
@@ -20,46 +25,61 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from ai_engine.config import PASSING_GRADE, WEAK_SUBJECT_THRESHOLD
+from apps.chatbot import gemini_client
 
 #: Statuses that make an alert still open. Shared with the directory so the two
 #: surfaces agree on what "open" means.
 from apps.guidance.student_directory import OPEN_ALERT_STATUSES
+
+logger = logging.getLogger(__name__)
 
 _RISK_RANK = {"high": 2, "moderate": 1, "low": 0}
 
 #: A student number or a word: used to look for an exact student id first.
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9\-]{2,}")
 
-#: Suggested owner and timeframe for each fixed strategy title prefix. These
-#: are plan logistics, not new advice; the strategy table stays the source of
-#: truth for what the school recommends.
-_STEP_LOGISTICS = (
-    (
+#: The strategies the school has reviewed, keyed by the strategy rule. Each
+#: rule names the reviewed title and its plan logistics (owner, timeframe).
+#: The rule decides *which* step applies; the student's recorded values decide
+#: how the step is worded, so every line cites a real number, subject or note
+#: count instead of a generic sentence.
+_REVIEWED_STEPS = {
+    "risk": (
         "Same-week check-in and family contact",
-        ("Guidance counselor", "Within 7 days"),
+        "Guidance counselor",
+        "Within 7 days",
     ),
-    (
+    "attendance": (
         "Attendance monitoring",
-        ("Guidance counselor and adviser", "Weekly for 4 weeks"),
+        "Guidance counselor and adviser",
+        "Weekly for 4 weeks",
     ),
-    (
+    "academic_referral": (
         "Subject-teacher referral",
-        ("Subject teacher and adviser", "Within 2 weeks"),
+        "Subject teacher and adviser",
+        "Within 2 weeks",
     ),
-    (
+    "academic_tutoring": (
         "Tutoring or a study-skills plan",
-        ("Adviser and guardian", "Weekly for 4 weeks"),
+        "Adviser and guardian",
+        "Weekly for 4 weeks",
     ),
-    (
+    "behavior_contract": (
         "Classroom check-in/check-out and a behavior contract",
-        ("Adviser and guardian", "Within 7 days"),
+        "Adviser and guardian",
+        "Within 7 days",
     ),
-    ("Counselor follow-up", ("Guidance counselor", "Within 14 days")),
-    (
+    "behavior_follow_up": (
+        "Counselor follow-up",
+        "Guidance counselor",
+        "Within 14 days",
+    ),
+    "existing_intervention": (
         "Review the existing active intervention first",
-        ("Assigned counselor", "Before next review"),
+        "Assigned counselor",
+        "Before next review",
     ),
-)
+}
 
 
 def _plan_goal(patterns: list[dict[str, Any]]) -> str:
@@ -95,33 +115,28 @@ def _plan_goal(patterns: list[dict[str, Any]]) -> str:
 def _plan_steps(
     strategies: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """Add display order, owner and timeframe to each fixed strategy."""
-    steps = []
-    for order, strategy in enumerate(strategies, start=1):
-        owner, timeframe = "Guidance counselor", "Within 14 days"
-        title = strategy.get("title", "")
-        for prefix, logistics in _STEP_LOGISTICS:
-            if title.startswith(prefix):
-                owner, timeframe = logistics
-                break
-        steps.append(
-            {
-                **strategy,
-                "order": order,
-                "owner": owner,
-                "timeframe": timeframe,
-            }
-        )
-    return steps
+    """Add the display order. Owner and timeframe come with each strategy."""
+    return [
+        {**strategy, "order": order}
+        for order, strategy in enumerate(strategies, start=1)
+    ]
 
 
-def student_intervention_plan(student, term=None, today=None) -> dict[str, Any]:
+def student_intervention_plan(
+    student, term=None, today=None, *, use_gemini: bool = False
+) -> dict[str, Any]:
     """
     The recorded patterns for one student and the strategies they support.
 
     ``term`` scopes the reads to one academic term. ``None`` reads every
     recorded row: a record written before term tagging, or not tagged at all,
     would otherwise be invisible to a counselor who needs it.
+
+    ``use_gemini`` is off by default because the guidance page builds this plan
+    for many students at once and must not make one model call per student. The
+    chat path, which asks about one student on demand, turns it on. The plan's
+    ``source`` says whether the model worded the steps or the deterministic
+    text did.
     """
     today = today or timezone.localdate()
 
@@ -133,6 +148,14 @@ def student_intervention_plan(student, term=None, today=None) -> dict[str, Any]:
 
     active = _active_interventions(student, term)
 
+    steps = _strategies_for(patterns, active)
+    source = "deterministic"
+    if use_gemini and steps:
+        generated = _gemini_steps(steps, patterns, len(active))
+        if generated is not None:
+            steps = generated
+            source = "gemini"
+
     return {
         "student": {
             "id": str(student.id),
@@ -140,9 +163,10 @@ def student_intervention_plan(student, term=None, today=None) -> dict[str, Any]:
             "student_id": student.student_id,
         },
         "term": term.name if term is not None else None,
+        "source": source,
         "goal": _plan_goal(patterns),
         "patterns": patterns,
-        "strategies": _plan_steps(_strategies_for(patterns, active)),
+        "strategies": _plan_steps(steps),
     }
 
 
@@ -386,102 +410,269 @@ def _active_interventions(student, term):
 # The fixed strategy table
 # ---------------------------------------------------------------------------
 
+def _reviewed_step(rule: str, reason: str, pattern: str, title: str | None = None):
+    """One reviewed strategy, worded with the values that triggered it."""
+    reviewed_title, owner, timeframe = _REVIEWED_STEPS[rule]
+    return {
+        "title": title or reviewed_title,
+        "reason": reason,
+        "pattern": pattern,
+        "rule": rule,
+        "source": "deterministic",
+        "owner": owner,
+        "timeframe": timeframe,
+    }
+
+
+def _count_phrase(pairs: list[tuple[int, str]]) -> str:
+    """`2 absence(s) and 1 late(s)` from the counts actually recorded."""
+    parts = [f"{count} {label}" for count, label in pairs if count]
+    if len(parts) > 1:
+        return " and ".join(parts)
+    return parts[0] if parts else ""
+
+
 def _strategies_for(patterns, active_interventions) -> list[dict[str, Any]]:
     """
     One entry per recorded pattern class, each naming the pattern it answers.
 
-    The table is fixed. It is not generated from the records, so it cannot
-    invent a step that the school did not agree to.
+    The step set and its logistics come from the reviewed table; the sentence
+    after each step comes from the student's own numbers, so the counselor
+    reads "3 recorded absence(s) and 1 late(s)" rather than a generic phrase.
+    Nothing here is invented and nothing is generated by a language model.
     """
-    kinds = {pattern["kind"] for pattern in patterns}
-    academic = next(
-        (pattern for pattern in patterns if pattern["kind"] == "academic"), None
-    )
+    by_kind = {pattern["kind"]: pattern for pattern in patterns}
+    risk = by_kind.get("risk")
+    attendance = by_kind.get("attendance")
+    academic = by_kind.get("academic")
+    behavior = by_kind.get("behavior")
 
     strategies: list[dict[str, Any]] = []
 
-    if "risk" in kinds and "attendance" in kinds:
-        strategies.append(
-            {
-                "title": "Same-week check-in and family contact",
-                "reason": "an open risk alert and recorded absences",
-                "pattern": "risk+attendance",
-                "source": "deterministic",
-            }
+    if risk:
+        reason = (
+            f"an open {risk['level']} risk alert open {risk['days_open']} day(s)"
         )
-    elif "risk" in kinds:
+        if attendance:
+            reason += (
+                f" and {attendance['absences']} recorded absence(s)"
+                if attendance["absences"]
+                else f" and {attendance['lates']} late(s)"
+            )
         strategies.append(
-            {
-                "title": "Same-week check-in and family contact",
-                "reason": "an open risk alert",
-                "pattern": "risk",
-                "source": "deterministic",
-            }
+            _reviewed_step(
+                "risk",
+                reason,
+                "risk+attendance" if attendance else "risk",
+            )
         )
 
-    if "attendance" in kinds:
+    if attendance:
+        recorded = _count_phrase(
+            [
+                (attendance["absences"], "recorded absence(s)"),
+                (attendance["lates"], "late(s)"),
+            ]
+        )
         strategies.append(
-            {
-                "title": "Attendance monitoring",
-                "reason": "the recorded absences or lates",
-                "pattern": "attendance",
-                "source": "deterministic",
-            }
+            _reviewed_step(
+                "attendance",
+                f"the {recorded} out of {attendance['recorded_days']} "
+                "recorded day(s)",
+                "attendance",
+            )
         )
 
     if academic is not None:
         names = ", ".join(academic["subjects"])
+        detail = academic["detail"]
         reason = (
-            f"the average in {names} is below the passing mark"
+            f"the {names} average below the passing mark ({detail})"
             if academic["failing"]
-            else f"the average in {names} is below the target"
+            else f"the {names} average below the target ({detail})"
         )
         strategies.append(
-            {
-                "title": f"Subject-teacher referral for {names}",
-                "reason": reason,
-                "pattern": "academic",
-                "source": "deterministic",
-            }
+            _reviewed_step(
+                "academic_referral",
+                reason,
+                "academic",
+                title=f"Subject-teacher referral for {names}",
+            )
         )
         strategies.append(
-            {
-                "title": "Tutoring or a study-skills plan",
-                "reason": f"the weak subjects: {names}",
-                "pattern": "academic",
-                "source": "deterministic",
-            }
+            _reviewed_step(
+                "academic_tutoring",
+                f"the weak subject averages to practise: {detail}",
+                "academic",
+            )
         )
 
-    if "behavior" in kinds:
-        strategies.append(
-            {
-                "title": "Classroom check-in/check-out and a behavior contract",
-                "reason": "a behavioral warning or incident",
-                "pattern": "behavior",
-                "source": "deterministic",
-            }
+    if behavior:
+        recorded = _count_phrase(
+            [
+                (behavior["warnings"], "behavioral warning(s)"),
+                (behavior["incidents"], "incident(s)"),
+            ]
         )
         strategies.append(
-            {
-                "title": "Counselor follow-up",
-                "reason": "the behavioral pattern",
-                "pattern": "behavior",
-                "source": "deterministic",
-            }
+            _reviewed_step(
+                "behavior_contract", f"the {recorded}", "behavior"
+            )
+        )
+        strategies.append(
+            _reviewed_step(
+                "behavior_follow_up",
+                f"the {recorded} on record",
+                "behavior",
+            )
         )
 
     if active_interventions:
         strategies.append(
-            {
-                "title": "Review the existing active intervention first",
-                "reason": "an active intervention plan already exists",
-                "pattern": "existing_intervention",
-                "source": "deterministic",
-            }
+            _reviewed_step(
+                "existing_intervention",
+                f"{len(active_interventions)} active intervention plan(s) "
+                "already exist",
+                "existing_intervention",
+            )
         )
 
     return strategies
+
+
+# ---------------------------------------------------------------------------
+# Optional Gemini wording (the assistant's version of the same steps)
+# ---------------------------------------------------------------------------
+
+def _gemini_evidence(patterns: list[dict[str, Any]], active_count: int) -> str:
+    """
+    The de-identified summary of a student's recorded patterns.
+
+    Exactly these fields leave the server: counts, a risk level and subject
+    names. There is no name, student number, email, note text, session date,
+    term name or identifier of any kind. The client cannot enforce that, so
+    this function is the one place the payload is built and it is tested.
+    """
+    by_kind = {pattern["kind"]: pattern for pattern in patterns}
+    lines: list[str] = []
+
+    risk = by_kind.get("risk")
+    if risk:
+        lines.append(
+            f"- open risk alert: level {risk['level']}, "
+            f"open {risk['days_open']} day(s)"
+        )
+
+    academic = by_kind.get("academic")
+    if academic:
+        lines.append(
+            f"- weak subjects: {', '.join(academic['subjects'])}; "
+            f"{len(academic['failing'])} below the passing mark"
+        )
+
+    attendance = by_kind.get("attendance")
+    if attendance:
+        lines.append(
+            f"- attendance: {attendance['absences']} absence(s), "
+            f"{attendance['lates']} late(s) over "
+            f"{attendance['recorded_days']} recorded day(s)"
+        )
+
+    behavior = by_kind.get("behavior")
+    if behavior:
+        lines.append(
+            f"- behavior: {behavior['warnings']} warning(s), "
+            f"{behavior['incidents']} incident(s)"
+        )
+
+    if active_count:
+        lines.append(f"- active intervention plans already open: {active_count}")
+
+    return "\n".join(lines)
+
+
+def _gemini_steps(
+    steps: list[dict[str, Any]],
+    patterns: list[dict[str, Any]],
+    active_count: int,
+) -> list[dict[str, Any]] | None:
+    """
+    Reword the reviewed steps with Gemini, when it is configured.
+
+    Returns the same steps with the model's ``reason`` text and
+    ``source: "gemini"``, or ``None`` when Gemini is off, fails or returns
+    nothing usable. The step set is never changed: a rule the model returns
+    that the records did not justify is dropped, so it cannot add a step the
+    school did not agree to. A rule it omits keeps the deterministic reason.
+    """
+    if not gemini_client.configured():
+        return None
+
+    evidence = _gemini_evidence(patterns, active_count)
+    if not evidence:
+        return None
+
+    rules = [step["rule"] for step in steps]
+    schema = {
+        "type": "object",
+        "properties": {
+            "strategies": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "rule": {"type": "string", "enum": rules},
+                        "reason": {"type": "string"},
+                    },
+                    "required": ["rule", "reason"],
+                },
+            }
+        },
+        "required": ["strategies"],
+    }
+    prompt = (
+        "Recorded patterns for one student. The summary is de-identified: "
+        "there is no name, student number, note or date.\n"
+        f"{evidence}\n\n"
+        "For each rule below, write one short sentence that says why that step "
+        "applies to this student, citing the numbers given. Do not add facts "
+        "the summary does not state.\n"
+        f"Rules: {', '.join(rules)}"
+    )
+
+    try:
+        result = gemini_client.generate_json(
+            prompt=prompt,
+            schema=schema,
+            system_instruction=(
+                "You brief a school guidance counselor. Return only a short "
+                "reason per rule, citing the numbers supplied. Never diagnose, "
+                "never invent a fact, and never name a person."
+            ),
+        )
+    except Exception as exc:
+        logger.warning(
+            "Gemini intervention wording failed: %s", type(exc).__name__
+        )
+        return None
+
+    reasons: dict[str, str] = {}
+    for item in result.get("strategies") or []:
+        rule = str(item.get("rule") or "")
+        reason = str(item.get("reason") or "").strip()
+        if rule in rules and reason:
+            reasons[rule] = reason[:300]
+    if not reasons:
+        return None
+
+    return [
+        {
+            **step,
+            "reason": reasons.get(step["rule"], step["reason"]),
+            "source": "gemini" if step["rule"] in reasons else "deterministic",
+        }
+        for step in steps
+    ]
 
 
 def _normalized_name(user) -> str:

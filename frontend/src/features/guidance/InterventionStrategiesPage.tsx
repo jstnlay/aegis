@@ -1,4 +1,4 @@
-import { ExternalLink, Lightbulb } from "lucide-react"
+import { ExternalLink, Lightbulb, Sparkles } from "lucide-react"
 import { useMemo, useState } from "react"
 import { Link } from "react-router-dom"
 
@@ -20,7 +20,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
   useInterventionStrategies,
+  useInterventionWordingDraft,
   type InterventionPriority,
+  type InterventionWordingDraft,
   type StrategyPattern,
   type StudentStrategyRecommendation,
 } from "@/features/guidance/api"
@@ -53,12 +55,15 @@ const PATTERN_LABELS: Record<StrategyPattern["kind"], string> = {
  * Deterministic intervention strategies drawn from each student's recorded
  * academic, attendance, behavioral and risk patterns. The page is read-only:
  * a counselor reviews the reasoning, then opens the student or intervention
- * page to act.
+ * page to act. The optional assistant draft rewords the same reviewed steps;
+ * it changes nothing else and is not saved.
  */
 function RecommendationCard({
   recommendation,
+  termId,
 }: {
   recommendation: StudentStrategyRecommendation
+  termId: string | null
 }) {
   const {
     id,
@@ -73,6 +78,10 @@ function RecommendationCard({
     strategies,
   } = recommendation
 
+  const wording = useInterventionWordingDraft(termId)
+  const [drafted, setDrafted] = useState<InterventionWordingDraft | null>(null)
+
+  const steps = drafted?.strategies ?? strategies
   const placement = [section, gradeLevel].filter(Boolean).join(" · ")
   const profileUrl = `/app/students/${id}`
   const planUrl = `/app/interventions?student=${encodeURIComponent(id)}`
@@ -142,14 +151,51 @@ function RecommendationCard({
         </div>
 
         <div>
-          <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-            Plan steps
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+              Plan steps
+            </h3>
+            {drafted ? (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                onClick={() => setDrafted(null)}
+              >
+                Use reviewed wording
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={wording.isPending}
+                onClick={() =>
+                  wording.mutate(id, { onSuccess: setDrafted })
+                }
+              >
+                <Sparkles aria-hidden="true" />
+                {wording.isPending ? "Drafting…" : "Draft wording with AI"}
+              </Button>
+            )}
+          </div>
           <p className="mt-1 text-xs text-muted-foreground">
             Select a step to open a new intervention plan prefilled for {name}.
           </p>
+          {wording.isError ? (
+            <div className="mt-2">
+              <ErrorNote message={normalizeApiError(wording.error).message} />
+            </div>
+          ) : null}
+          {drafted ? (
+            <p className="mt-2 rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">
+              {drafted.source === "gemini"
+                ? "Assistant wording. The steps are unchanged: review the reasoning before saving."
+                : "The assistant is unavailable, so the reviewed wording is shown."}
+            </p>
+          ) : null}
           <ol className="mt-2 space-y-2">
-            {strategies.map((strategy, index) => {
+            {steps.map((strategy, index) => {
               const stepNumber = strategy.order ?? index + 1
               const logistics = [strategy.owner, strategy.timeframe]
                 .filter(Boolean)
@@ -236,8 +282,9 @@ export function InterventionStrategiesPage() {
         <p className="text-sm text-muted-foreground">
           A proposed intervention plan for each student from their recorded
           academic, attendance, behavioral and risk patterns. Select a step or
-          button to open a prefilled plan in Interventions. Nothing is saved
-          here.
+          button to open a prefilled plan in Interventions. You can also ask
+          the assistant to reword the steps for one student; it changes the
+          wording only, and nothing is saved here.
         </p>
       </div>
 
@@ -283,6 +330,7 @@ export function InterventionStrategiesPage() {
                   <RecommendationCard
                     key={recommendation.id}
                     recommendation={recommendation}
+                    termId={termId}
                   />
                 ))}
               </div>

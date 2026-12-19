@@ -41,8 +41,10 @@ DETERMINISTIC_ONLY_INTENTS = {
     ChatIntent.ASK_CLASS_PERFORMANCE,
     ChatIntent.ASK_CONSULTATION_SUMMARY,
     ChatIntent.ASK_SCHOOL_SUMMARY,
-    # 6.3.4: the plan names a student's grades, attendance and behavior. Gemini
-    # must not receive it, so this intent never reaches the reply model.
+    # 6.3.4: the plan names a student's grades, attendance and behavior, so the
+    # reply model must not rewrite the numbers. The strategy *steps* may still
+    # be worded with Gemini inside `interventions`, but only from the
+    # de-identified summary there, and the reply text stays deterministic.
     ChatIntent.ASK_INTERVENTION_STRATEGY,
     ChatIntent.ASK_ASSESSMENT,
 }

@@ -7,6 +7,7 @@ risk alert workflow, intervention workflow, and guidance report.
 """
 
 from datetime import date, datetime, time, timedelta
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -2402,3 +2403,122 @@ class GuidanceInterventionStrategiesTest(GuidanceTestBase):
             self.assertEqual(
                 response.status_code, status.HTTP_400_BAD_REQUEST, raw
             )
+
+
+class GuidanceInterventionDraftTest(GuidanceInterventionStrategiesTest):
+    """
+    The optional assistant wording for one student's plan.
+
+    Same reviewed steps; only each reason may be reworded, from a de-identified
+    summary of the recorded patterns. Nothing is written.
+    """
+
+    def _draft_url(self, student=None):
+        student = student or self.student_profile
+        return f"{self.URL}{student.id}/draft/"
+
+    def test_draft_returns_the_assistant_wording_without_the_record(self):
+        from apps.chatbot import interventions
+
+        captured = {}
+
+        def fake_generate_json(*, prompt, schema, system_instruction):
+            captured["prompt"] = prompt
+            captured["schema"] = schema
+            return {
+                "strategies": [
+                    {
+                        "rule": "risk",
+                        "reason": "the moderate alert has been open a while",
+                    },
+                    # Not justified by the records: dropped, not added.
+                    {"rule": "attendance", "reason": "absences on record"},
+                ]
+            }
+
+        with mock.patch.object(interventions, "gemini_client") as fake_gemini:
+            fake_gemini.configured.return_value = True
+            fake_gemini.generate_json.side_effect = fake_generate_json
+            response = self.client.post(self._draft_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["source"], "gemini")
+        by_rule = {row["rule"]: row for row in response.data["strategies"]}
+
+        self.assertEqual(
+            by_rule["risk"]["reason"],
+            "the moderate alert has been open a while",
+        )
+        self.assertEqual(
+            by_rule["risk"]["title"], "Same-week check-in and family contact"
+        )
+        self.assertEqual(by_rule["risk"]["owner"], "Guidance counselor")
+        self.assertEqual(by_rule["risk"]["timeframe"], "Within 7 days")
+        self.assertNotIn("attendance", by_rule)
+
+        # What left the server: counts, a level and subject names only.
+        prompt = captured["prompt"]
+        self.assertIn("moderate", prompt)
+        for secret in (
+            "Stu Dent",
+            "STU-GR-001",
+            "Disruptive behavior in class.",
+            "Guid Ance",
+        ):
+            self.assertNotIn(secret, prompt)
+
+    def test_draft_falls_back_to_the_reviewed_wording(self):
+        from apps.chatbot import interventions
+
+        with mock.patch.object(interventions, "gemini_client") as fake_gemini:
+            fake_gemini.configured.return_value = False
+            response = self.client.post(self._draft_url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["source"], "deterministic")
+        self.assertTrue(response.data["strategies"])
+        self.assertTrue(
+            all(
+                row["source"] == "deterministic"
+                for row in response.data["strategies"]
+            )
+        )
+
+    def test_draft_writes_nothing(self):
+        before = (
+            RiskAlert.objects.count(),
+            Intervention.objects.count(),
+            BehavioralNote.objects.count(),
+        )
+
+        self.client.post(self._draft_url())
+
+        self.assertEqual(
+            before,
+            (
+                RiskAlert.objects.count(),
+                Intervention.objects.count(),
+                BehavioralNote.objects.count(),
+            ),
+        )
+
+    def test_draft_is_guidance_only(self):
+        for user in (
+            self.faculty_user,
+            self.student_user,
+            self.parent_user,
+            self.admin_user,
+        ):
+            self.client.force_authenticate(user)
+            response = self.client.post(self._draft_url())
+            self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_unknown_student_is_not_found(self):
+        response = self.client.post(
+            f"{self.URL}00000000-0000-0000-0000-000000000000/draft/"
+        )
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_unknown_term_is_rejected(self):
+        response = self.client.post(f"{self._draft_url()}?term_id=not-a-uuid")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)

@@ -1,10 +1,12 @@
 import { fireEvent, render, screen } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   useInterventionStrategies,
+  useInterventionWordingDraft,
   type InterventionStrategiesResponse,
+  type InterventionWordingDraft,
 } from "@/features/guidance/api"
 import { InterventionStrategiesPage } from "./InterventionStrategiesPage"
 
@@ -20,9 +22,13 @@ vi.mock("@/features/terms/TermFilter", () => ({
 vi.mock("@/features/guidance/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/guidance/api")>()),
   useInterventionStrategies: vi.fn(),
+  useInterventionWordingDraft: vi.fn(),
 }))
 
 const mockedUseInterventionStrategies = vi.mocked(useInterventionStrategies)
+const mockedUseInterventionWordingDraft = vi.mocked(
+  useInterventionWordingDraft
+)
 
 const DATA: InterventionStrategiesResponse = {
   term: "Term 2",
@@ -87,8 +93,18 @@ function renderPage() {
 }
 
 describe("InterventionStrategiesPage", () => {
+  beforeEach(() => {
+    mockedUseInterventionWordingDraft.mockReturnValue({
+      mutate: vi.fn(),
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useInterventionWordingDraft>)
+  })
+
   afterEach(() => {
     mockedUseInterventionStrategies.mockReset()
+    mockedUseInterventionWordingDraft.mockReset()
   })
 
   it("renders patterns and strategies for each recommended student", () => {
@@ -161,6 +177,99 @@ describe("InterventionStrategiesPage", () => {
 
     expect(
       screen.getByText(/No student has a recorded risk alert/i)
+    ).toBeInTheDocument()
+  })
+
+  it("shows the assistant wording for one student on request", () => {
+    mockedUseInterventionStrategies.mockReturnValue({
+      data: DATA,
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useInterventionStrategies>)
+
+    const mutate = vi.fn(
+      (
+        _studentId: string,
+        options?: {
+          onSuccess?: (draft: InterventionWordingDraft) => void
+        }
+      ) =>
+        options?.onSuccess?.({
+          source: "gemini",
+          strategies: [
+            {
+              ...DATA.recommendations[0]!.strategies[0]!,
+              source: "gemini",
+              reason: "the alert is open and absences are recorded",
+            },
+          ],
+        })
+    )
+    mockedUseInterventionWordingDraft.mockReturnValue({
+      mutate,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useInterventionWordingDraft>)
+
+    renderPage()
+
+    // One button per student; the first belongs to Ana Reyes.
+    const buttons = screen.getAllByRole("button", {
+      name: /Draft wording with AI/,
+    })
+    expect(buttons).toHaveLength(2)
+    fireEvent.click(buttons[0]!)
+
+    expect(mutate).toHaveBeenCalledWith(
+      "sp-1",
+      expect.objectContaining({ onSuccess: expect.any(Function) })
+    )
+    expect(
+      screen.getByText("the alert is open and absences are recorded")
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Assistant wording/)).toBeInTheDocument()
+    // The reviewed wording can be restored.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Use reviewed wording" })
+    )
+    expect(screen.getByText("an open risk alert")).toBeInTheDocument()
+  })
+
+  it("says when the assistant is unavailable", () => {
+    mockedUseInterventionStrategies.mockReturnValue({
+      data: DATA,
+      isLoading: false,
+      isError: false,
+    } as unknown as ReturnType<typeof useInterventionStrategies>)
+
+    const mutate = vi.fn(
+      (
+        _studentId: string,
+        options?: {
+          onSuccess?: (draft: InterventionWordingDraft) => void
+        }
+      ) =>
+        options?.onSuccess?.({
+          source: "deterministic",
+          strategies: DATA.recommendations[0]!.strategies,
+        })
+    )
+    mockedUseInterventionWordingDraft.mockReturnValue({
+      mutate,
+      isPending: false,
+      isError: false,
+      error: null,
+    } as unknown as ReturnType<typeof useInterventionWordingDraft>)
+
+    renderPage()
+
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /Draft wording with AI/ })[0]!
+    )
+
+    expect(
+      screen.getByText(/The assistant is unavailable/)
     ).toBeInTheDocument()
   })
 

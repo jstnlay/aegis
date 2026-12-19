@@ -2098,13 +2098,22 @@ export interface StrategyRecommendationItem {
   title: string
   reason: string
   pattern: string
-  source: "deterministic"
+  /** The reviewed rule this step answers. Lets a reworded step be matched. */
+  rule?: string
+  /** `"gemini"` once the assistant has reworded this step's reason. */
+  source: "deterministic" | "gemini"
   /** Position in this student's plan, starting at 1. */
   order?: number
   /** Who is expected to carry out the step. */
   owner?: string
   /** Suggested timing for the step. */
   timeframe?: string
+}
+
+/** The assistant's wording for one student's steps, or the reviewed wording. */
+export interface InterventionWordingDraft {
+  source: "deterministic" | "gemini" | string
+  strategies: StrategyRecommendationItem[]
 }
 
 /** One student's ranked recommendation row, including plan logistics. */
@@ -2142,6 +2151,27 @@ export function useInterventionStrategies(termId: string | null) {
     queryFn: async () => {
       const { data } = await apiClient.get<InterventionStrategiesResponse>(
         "/guidance/intervention-strategies/",
+        termId ? { params: { term_id: termId } } : undefined
+      )
+      return data
+    },
+  })
+}
+
+/**
+ * `POST /guidance/intervention-strategies/{student}/draft/`.
+ *
+ * The assistant's wording for the same reviewed steps, or the deterministic
+ * wording when the assistant is unavailable; `source` says which. The payload
+ * the assistant receives is de-identified (counts, levels and subject names).
+ * Read-only: nothing is saved, so calling it again is always safe.
+ */
+export function useInterventionWordingDraft(termId: string | null) {
+  return useMutation<InterventionWordingDraft, Error, string>({
+    mutationFn: async (studentId) => {
+      const { data } = await apiClient.post<InterventionWordingDraft>(
+        `/guidance/intervention-strategies/${studentId}/draft/`,
+        undefined,
         termId ? { params: { term_id: termId } } : undefined
       )
       return data

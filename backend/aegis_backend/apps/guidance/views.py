@@ -1226,6 +1226,36 @@ class GuidanceStudentDirectoryView(APIView):
         return Response({"students": student_directory(request.user)})
 
 
+def _intervention_term(request):
+    """
+    The academic term named by ``?term_id=``, or ``(None, None)``.
+
+    Returns ``(term, error)``; when ``error`` is set it is the ready-made
+    response to return. Shared by the strategies list and the AI-draft view so
+    both reject a bad filter the same way.
+    """
+    raw_term = request.query_params.get("term_id")
+    if not raw_term:
+        return None, None
+
+    from apps.academics.models import AcademicTerm
+
+    try:
+        term_pk = UUID(str(raw_term))
+    except (TypeError, ValueError):
+        return None, Response(
+            {"detail": "Invalid term filter."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    term = AcademicTerm.objects.filter(pk=term_pk).first()
+    if term is None:
+        return None, Response(
+            {"detail": "Unknown term."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return term, None
+
+
 class GuidanceInterventionStrategiesView(APIView):
     """
     GET /api/v1/guidance/intervention-strategies/ - ranked strategy advice.
@@ -1238,22 +1268,49 @@ class GuidanceInterventionStrategiesView(APIView):
     permission_classes = [IsGuidanceUser]
 
     def get(self, request):
-        term = None
-        raw_term = request.query_params.get("term_id")
-        if raw_term:
-            from apps.academics.models import AcademicTerm
-
-            try:
-                term_pk = UUID(str(raw_term))
-            except (TypeError, ValueError):
-                return Response(
-                    {"detail": "Invalid term filter."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            term = AcademicTerm.objects.filter(pk=term_pk).first()
-            if term is None:
-                return Response(
-                    {"detail": "Unknown term."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+        term, error = _intervention_term(request)
+        if error is not None:
+            return error
         return Response(intervention_recommendations(term=term))
+
+
+class GuidanceInterventionDraftView(APIView):
+    """
+    POST /api/v1/guidance/intervention-strategies/{student}/draft/
+
+    The assistant's version of the same reviewed steps: identical titles, owners
+    and timeframes, with each reason reworded from a de-identified summary of
+    the student's recorded patterns. The payload is built only by
+    ``interventions._gemini_evidence`` - counts, levels and subject names, never
+    a name, student number, note text or date. When the assistant is
+    unavailable the deterministic wording comes back instead, and ``source``
+    says which was used.
+
+    Read-only: nothing is saved, and the counselor still creates the plan
+    through the normal intervention endpoint.
+    """
+
+    permission_classes = [IsGuidanceUser]
+
+    def post(self, request, student_id):
+        from apps.accounts.models import StudentProfile
+        from apps.chatbot.interventions import student_intervention_plan
+
+        term, error = _intervention_term(request)
+        if error is not None:
+            return error
+
+        student = (
+            StudentProfile.objects.filter(pk=student_id, user__is_active=True)
+            .select_related("user")
+            .first()
+        )
+        if student is None:
+            return Response(
+                {"detail": "Student not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return Response(
+            student_intervention_plan(student, term=term, use_gemini=True)
+        )

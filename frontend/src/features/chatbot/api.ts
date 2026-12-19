@@ -158,6 +158,11 @@ export interface InterventionRecommendations {
   /** `StudentProfile` UUID and display identity. */
   student?: { id?: string; name?: string; student_id?: string }
   term?: string | null
+  /**
+   * Where the step wording came from: `"gemini"` when the assistant reworded
+   * it from the de-identified summary, `"deterministic"` otherwise.
+   */
+  source?: "deterministic" | "gemini" | string
   /** One goal built from the recorded patterns. */
   goal?: string
   patterns?: InterventionPattern[]
